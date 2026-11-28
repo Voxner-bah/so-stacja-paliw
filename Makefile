@@ -5,17 +5,20 @@ TARGETS = main kierownik kasjer kierowca
 
 all: $(TARGETS)
 
-main: main.c common.h
-	$(CC) $(CFLAGS) -o main main.c
+utils.o: utils.c utils.h common.h
+	$(CC) $(CFLAGS) -c utils.c -o utils.o
 
-kierownik: kierownik.c common.h
-	$(CC) $(CFLAGS) -o kierownik kierownik.c
+main: main.c utils.o common.h utils.h
+	$(CC) $(CFLAGS) main.c utils.o -o main
 
-kasjer: kasjer.c common.h
-	$(CC) $(CFLAGS) -o kasjer kasjer.c
+kierownik: kierownik.c utils.o common.h utils.h
+	$(CC) $(CFLAGS) kierownik.c utils.o -o kierownik
 
-kierowca: kierowca.c common.h
-	$(CC) $(CFLAGS) -o kierowca kierowca.c
+kasjer: kasjer.c utils.o common.h utils.h
+	$(CC) $(CFLAGS) kasjer.c utils.o -o kasjer
+
+kierowca: kierowca.c utils.o common.h utils.h
+	$(CC) $(CFLAGS) kierowca.c utils.o -o kierowca
 
 clean:
-	rm -f $(TARGETS)
+	rm -f $(TARGETS) *.o
