@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include "common.h"
+#include "utils.h"
 
 int main(void) {
     printf("[KIEROWNIK PID=%d] Proces uruchomiony.\n", getpid());

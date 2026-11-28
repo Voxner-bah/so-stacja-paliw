@@ -3,6 +3,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "common.h"
+#include "utils.h"
 
 /* Proste losowanie danych kierowcy do testow */
 static void losuj_kierowce(Kierowca *k) {

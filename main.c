@@ -1,7 +1,10 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "common.h"
+#include "utils.h"
 
 /* Ustawienie poczatkowego stanu stacji */
 static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_ms) {
@@ -34,16 +37,6 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_
     stacja->alarm_pozarowy = 0;
 }
 
-/* Funkcja wypisywania stanu stacji */
-static void wypisz_stan(const StanStacji *stacja) {
-    printf("[MAIN PID=%d] Start symulacji stacji paliw\n", getpid());
-    printf("Stanowiska: %d (dystrybutory: %d, ladowarki: %d)\n",
-           LICZBA_STANOWISK, LICZBA_DYSTRYBUTOROW, LICZBA_LADOWAREK);
-    printf("Parking: %d/%d | Czynne kasy: %d/%d | Godzina: %02d:00\n",
-           stacja->zajete_miejsca_parkingowe, MIEJSCA_PARKINGOWE,
-           stacja->czynne_kasy, LICZBA_KAS, stacja->godzina_symulacji);
-    printf("Limit kierowcow: %d | Skala czasu: %d ms\n",
-           stacja->max_kierowcow, stacja->skala_czasu_ms);
 }
 
 /* main */

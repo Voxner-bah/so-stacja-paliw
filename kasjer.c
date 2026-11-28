@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include "common.h"
+#include "utils.h"
 
 int main(int argc, char *argv[]) {
     int id_kasy = (argc >= 2) ? atoi(argv[1]) : 1;
