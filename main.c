@@ -37,33 +37,87 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_
     stacja->alarm_pozarowy = 0;
 }
 
+/* Uruchomienie procesu potomnego */
+static pid_t uruchom_proces(const char *sciezka, const char *nazwa, const char *arg1) {
+    pid_t pid = fork();
+
+    if (pid == -1) {
+        blad_systemowy("fork");
+    }
+
+    if (pid == 0) {
+        if (arg1 != NULL) {
+            execl(sciezka, nazwa, arg1, (char *)NULL);
+        } else {
+            execl(sciezka, nazwa, (char *)NULL);
+        }
+        blad_systemowy("execl");
+    }
+
+    return pid;
 }
 
-/* main */
+/* Odbieranie zakonczonych procesow potomnych wer bespieczna */
+static void czekaj_na_procesy(int liczba_procesow) {
+    int zakonczone = 0;
+    int status;
+
+    while (zakonczone < liczba_procesow) {
+        pid_t pid = waitpid(-1, &status, 0);
+        if (pid == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == ECHILD) {
+                break;
+            }
+            blad_systemowy("waitpid");
+        }
+        zakonczone++;
+    }
+}
+
 int main(int argc, char *argv[]) {
-    
-    int skala_ms = 100;
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
+    int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
+    int liczba_testowych_kierowcow;
+    int uruchomione = 0;
+    int i;
     StanStacji stacja;
+    char bufor_id[16];
 
     if (argc >= 2) {
-        max_kierowcow = atoi(argv[1]);
-        if (max_kierowcow <= 0 || max_kierowcow > 100) {
-            fprintf(stderr, "Blad: limit kierowcow musi byc w zakresie 1-100.\n");
-            return 1;
-        }
+        max_kierowcow = wczytaj_int(argv[1], 1, 100, "max_kierowcow");
+    }
+    if (argc >= 3) {
+        skala_ms = wczytaj_int(argv[2], 1, 5000, "skala_czasu_ms");
     }
 
-    if (argc >= 3) {
-        skala_ms = atoi(argv[2]);
-        if (skala_ms <= 0) {
-            fprintf(stderr, "Blad: skala czasu musi byc wieksza od 0.\n");
-            return 1;
-        }
-    }
+    sprawdz_limit_procesow(max_kierowcow + LICZBA_KAS + 5);
     inicjalizuj_stacje(&stacja, max_kierowcow, skala_ms);
 
-    wypisz_stan(&stacja);
+    printf("[MAIN PID=%d] Start symulacji (limit=%d, skala=%d ms)\n",
+           getpid(), stacja.max_kierowcow, stacja.skala_czasu_ms);
+    fflush(stdout);
+
+    uruchom_proces("./kierownik", "kierownik", NULL);
+    uruchomione++;
+
+    for (i = 0; i < LICZBA_KAS; i++) {
+        snprintf(bufor_id, sizeof(bufor_id), "%d", i + 1);
+        stacja.kasy[i].pid_kasjera = uruchom_proces("./kasjer", "kasjer", bufor_id);
+        uruchomione++;
+    }
+
+    liczba_testowych_kierowcow = (max_kierowcow < 5) ? max_kierowcow : 5;
+    for (i = 0; i < liczba_testowych_kierowcow; i++) {
+        uruchom_proces("./kierowca", "kierowca", NULL);
+        uruchomione++;
+    }
+
+    czekaj_na_procesy(uruchomione);
+    printf("[MAIN PID=%d] Wszystkie procesy potomne (%d) zakonczyly prace.\n",
+           getpid(), uruchomione);
 
     return 0;
 }
