@@ -4,7 +4,12 @@
 #include "utils.h"
 
 int main(void) {
-    printf("[KIEROWNIK PID=%d] Proces uruchomiony.\n", getpid());
-    printf("[KIEROWNIK] TODO: obsluga sterowania i wysylanie sygnalow.\n");
+    printf("[KIEROWNIK PID=%d PPID=%d] Start procesu kierownika.\n", getpid(), getppid());
+    fflush(stdout);
+
+    /* TODO obsluga sterowania i sygnaluw */
+    usleep(100000);
+
+    printf("[KIEROWNIK PID=%d] Koniec pracy.\n", getpid());
     return 0;
 }
