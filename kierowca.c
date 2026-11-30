@@ -50,8 +50,17 @@ int main(void) {
     srand((unsigned int)(time(NULL) ^ getpid()));
     losuj_kierowce(&k);
 
-    printf("[KIEROWCA PID=%d] typ=%d paliwo=%d vip=%d bistro=%d zakupy=%d\n",
-           k.pid, k.typ_pojazdu, k.paliwo, k.vip, k.bistro, k.tylko_zakupy);
-    printf("[KIEROWCA PID=%d] TODO: wybor stanowiska, tankowanie i platnosc.\n", k.pid);
+    printf("[KIEROWCA PID=%d] %s | paliwo=%s | vip=%d | bistro=%d | zakupy=%d | zjazd=%d\n",
+           k.pid, nazwa_pojazdu(k.typ_pojazdu), nazwa_paliwa(k.paliwo),
+           k.vip, k.bistro, k.tylko_zakupy, k.zjazd_przed_zaplata);
+    fflush(stdout);
+
+    if (k.paliwo == PALIWO_CNG_LNG || k.paliwo == PALIWO_H2) {
+        printf("[KIEROWCA PID=%d] Paliwo %s niedostepne - opuszczam stacje.\n",
+               k.pid, nazwa_paliwa(k.paliwo));
+        return 0;
+    }
+
+    usleep(50000);
     return 0;
 }
