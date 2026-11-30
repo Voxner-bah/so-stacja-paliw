@@ -5,15 +5,43 @@
 #include "common.h"
 #include "utils.h"
 
-/* Proste losowanie danych kierowcy do testow */
+/* Losowanie atrybutow kierowcy */
 static void losuj_kierowce(Kierowca *k) {
+    int los;
+
     k->pid = getpid();
-    k->typ_pojazdu = (TypPojazdu)(rand() % 4);
-    k->paliwo = (RodzajPaliwa)(rand() % 9);
     k->vip = (rand() % 1000 < 3) ? 1 : 0;
-    k->bistro = (rand() % 100 < 20) ? 1 : 0;
     k->tylko_zakupy = (rand() % 100 < 2) ? 1 : 0;
+
+    if (k->tylko_zakupy) {
+        k->typ_pojazdu = POJAZD_OSOBOWY;
+        k->paliwo = PALIWO_BRAK;
+        k->bistro = 1;
+        k->zjazd_przed_zaplata = 0;
+        return;
+    }
+
+    k->bistro = (rand() % 100 < 20) ? 1 : 0;
     k->zjazd_przed_zaplata = (rand() % 100 < 2) ? 1 : 0;
+
+    los = rand() % 100;
+    if (los < 12) {
+        k->typ_pojazdu = POJAZD_CIEZAROWY;
+        k->paliwo = (rand() % 2 == 0) ? PALIWO_B7 : PALIWO_B10;
+    } else if (los < 20) {
+        k->typ_pojazdu = POJAZD_AUTOBUS;
+        k->paliwo = (rand() % 2 == 0) ? PALIWO_B7 : PALIWO_B10;
+    } else if (los < 32) {
+        k->typ_pojazdu = POJAZD_ELEKTRYCZNY;
+        k->paliwo = PALIWO_EV;
+    } else {
+        RodzajPaliwa paliwa_osobowe[] = {
+            PALIWO_E5, PALIWO_E10, PALIWO_B7, PALIWO_B10,
+            PALIWO_LPG, PALIWO_CNG_LNG, PALIWO_H2
+        };
+        k->typ_pojazdu = POJAZD_OSOBOWY;
+        k->paliwo = paliwa_osobowe[rand() % 7];
+    }
 }
 
 int main(void) {
