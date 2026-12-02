@@ -37,9 +37,29 @@ return;
 }
 
 void sem_opusc(int sem_id, int nr_semafora) {
-return;
+    struct sembuf op;
+    op.sem_num = (unsigned short)nr_semafora;
+    op.sem_op = -1;
+    op.sem_flg = 0;
+
+    while (semop(sem_id, &op, 1) == -1) {
+        if (errno == EINTR) {
+            continue;
+        }
+        blad_systemowy("semop(P)");
+    }
 }
 
 void sem_podnies(int sem_id, int nr_semafora) {
-return;
+    struct sembuf op;
+    op.sem_num = (unsigned short)nr_semafora;
+    op.sem_op = 1;
+    op.sem_flg = 0;
+
+    while (semop(sem_id, &op, 1) == -1) {
+        if (errno == EINTR) {
+            continue;
+        }
+        blad_systemowy("semop(V)");
+    }
 }
