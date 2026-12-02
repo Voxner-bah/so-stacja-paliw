@@ -11,6 +11,21 @@
 #define MAX_KIEROWCOW_DOMYSLNIE 100
 #define SKALA_CZASU_DOMYSLNIE_MS 100
 
+/* Sciezki plikow IPC i logow */
+#define PLIK_KLUCZA_IPC "./stacja.key"
+#define PLIK_LOGU "./symulacja.log"
+#define IPC_PROJ_SHM 'M'
+#define IPC_PROJ_SEM 'S'
+#define IPC_UPRAWNIENIA 0600
+
+/* Indeksy semaforow w zbiorze System V */
+typedef enum {
+    SEM_STAN = 0,   /* Muteks ochrony pamieci dzielonej */
+    SEM_LOG,        /* Muteks zapisu do pliku logow */
+    SEM_WJAZD,      /* Limit jednoczesnie obecnych kierowcow na stacji */
+    SEM_LICZBA
+} IndeksSemafora;
+
 /* Rodzaje paliw i napedow */
 typedef enum {
     PALIWO_BRAK = 0,
@@ -66,8 +81,11 @@ typedef struct {
 typedef struct {
     Stanowisko stanowiska[LICZBA_STANOWISK];
     Kasa kasy[LICZBA_KAS];
+    pid_t pid_main;
+    pid_t pid_kierownika;
     int zajete_miejsca_parkingowe;
     int aktywni_kierowcy;
+    int obsluzeni_kierowcy;
     int max_kierowcow;
     int czynne_kasy;
     int godzina_symulacji;
