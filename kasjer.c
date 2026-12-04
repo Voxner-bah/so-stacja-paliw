@@ -1,25 +1,39 @@
 #include <stdio.h>
 #include <unistd.h>
 #include "common.h"
+#include "ipc.h"
+#include "logger.h"
 #include "utils.h"
 
 int main(int argc, char *argv[]) {
+    ZasobyIPC ipc;
     int id_kasy = 1;
+    int indeks;
+    int czynna;
     int bistro;
+    char rola[16];
 
     if (argc >= 2) {
         id_kasy = wczytaj_int(argv[1], 1, LICZBA_KAS, "id_kasy");
     }
+    indeks = id_kasy - 1;
+    snprintf(rola, sizeof(rola), "KASJER %d", id_kasy);
 
-    bistro = (id_kasy == 1) ? 1 : 0;
+    ipc_dolacz(&ipc);
 
-    printf("[KASJER %d PID=%d PPID=%d] Start procesu (strefa bistro=%d).\n",
-           id_kasy, getpid(), getppid(), bistro);
-    fflush(stdout);
+    sem_opusc(ipc.sem_id, SEM_STAN);
+    ipc.stacja->kasy[indeks].pid_kasjera = getpid();
+    czynna = ipc.stacja->kasy[indeks].czynna;
+    bistro = ipc.stacja->kasy[indeks].strefa_bistro;
+    sem_podnies(ipc.sem_id, SEM_STAN);
 
-    /* TODO: petle obslugi kolejki komunikatow i skalowanie kas */
-    usleep(100000);
+    log_zdarzenie(ipc.sem_id, rola,
+                  "Start stanowiska (czynna=%d, bistro=%d).", czynna, bistro);
 
-    printf("[KASJER %d PID=%d] Koniec pracy.\n", id_kasy, getpid());
+    /* Miejsce na obsluge kolejki komunikatow i skalowanie kas */
+    usleep(120000);
+
+    log_zdarzenie(ipc.sem_id, rola, "Koniec pracy.");
+    ipc_odlacz(&ipc);
     return 0;
 }
