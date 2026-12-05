@@ -4,6 +4,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "common.h"
+#include "ipc.h"
+#include "logger.h"
 #include "utils.h"
 
 /* Ustawienie poczatkowego stanu stacji */
@@ -27,8 +29,11 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_
         stacja->kasy[i].pid_kasjera = 0;
     }
 
+    stacja->pid_main = getpid();
+    stacja->pid_kierownika = 0;
     stacja->zajete_miejsca_parkingowe = 0;
     stacja->aktywni_kierowcy = 0;
+    stacja->obsluzeni_kierowcy = 0;
     stacja->max_kierowcow = max_kierowcow;
     stacja->czynne_kasy = 2;
     stacja->godzina_symulacji = 9;
@@ -57,7 +62,7 @@ static pid_t uruchom_proces(const char *sciezka, const char *nazwa, const char *
     return pid;
 }
 
-/* Odbieranie zakonczonych procesow potomnych wer bespieczna */
+/* Odbieranie zakonczonych procesow potomnych */
 static void czekaj_na_procesy(int liczba_procesow) {
     int zakonczone = 0;
     int status;
@@ -78,12 +83,13 @@ static void czekaj_na_procesy(int liczba_procesow) {
 }
 
 int main(int argc, char *argv[]) {
+    ZasobyIPC ipc;
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
-    int liczba_testowych_kierowcow;
+    int liczba_testowych_kierowcow = 8;
     int uruchomione = 0;
+    int obsluzeni = 0;
     int i;
-    StanStacji stacja;
     char bufor_id[16];
 
     if (argc >= 2) {
@@ -94,30 +100,41 @@ int main(int argc, char *argv[]) {
     }
 
     sprawdz_limit_procesow(max_kierowcow + LICZBA_KAS + 5);
-    inicjalizuj_stacje(&stacja, max_kierowcow, skala_ms);
 
-    printf("[MAIN PID=%d] Start symulacji (limit=%d, skala=%d ms)\n",
-           getpid(), stacja.max_kierowcow, stacja.skala_czasu_ms);
-    fflush(stdout);
+    log_inicjalizuj();
+    ipc_utworz(&ipc, max_kierowcow);
+
+    sem_opusc(ipc.sem_id, SEM_STAN);
+    inicjalizuj_stacje(ipc.stacja, max_kierowcow, skala_ms);
+    sem_podnies(ipc.sem_id, SEM_STAN);
+
+    log_zdarzenie(ipc.sem_id, "MAIN",
+                  "Utworzono IPC (shm_id=%d, sem_id=%d). Limit=%d, skala=%d ms.",
+                  ipc.shm_id, ipc.sem_id, max_kierowcow, skala_ms);
 
     uruchom_proces("./kierownik", "kierownik", NULL);
     uruchomione++;
 
     for (i = 0; i < LICZBA_KAS; i++) {
         snprintf(bufor_id, sizeof(bufor_id), "%d", i + 1);
-        stacja.kasy[i].pid_kasjera = uruchom_proces("./kasjer", "kasjer", bufor_id);
+        uruchom_proces("./kasjer", "kasjer", bufor_id);
         uruchomione++;
     }
 
-    liczba_testowych_kierowcow = (max_kierowcow < 5) ? max_kierowcow : 5;
     for (i = 0; i < liczba_testowych_kierowcow; i++) {
         uruchom_proces("./kierowca", "kierowca", NULL);
         uruchomione++;
     }
 
     czekaj_na_procesy(uruchomione);
-    printf("[MAIN PID=%d] Wszystkie procesy potomne (%d) zakonczyly prace.\n",
-           getpid(), uruchomione);
 
+    sem_opusc(ipc.sem_id, SEM_STAN);
+    obsluzeni = ipc.stacja->obsluzeni_kierowcy;
+    sem_podnies(ipc.sem_id, SEM_STAN);
+
+    log_zdarzenie(ipc.sem_id, "MAIN",
+                  "Koniec symulacji. Obsluzeni kierowcy: %d. Usuwam zasoby IPC.", obsluzeni);
+
+    ipc_usun(&ipc);
     return 0;
 }
