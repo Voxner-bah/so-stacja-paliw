@@ -3,6 +3,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "common.h"
+#include "ipc.h"
+#include "logger.h"
 #include "utils.h"
 
 /* Losowanie atrybutow kierowcy */
@@ -45,22 +47,50 @@ static void losuj_kierowce(Kierowca *k) {
 }
 
 int main(void) {
+    ZasobyIPC ipc;
     Kierowca k;
+    int aktywni;
+    int skala_ms;
 
     srand((unsigned int)(time(NULL) ^ getpid()));
     losuj_kierowce(&k);
 
-    printf("[KIEROWCA PID=%d] %s | paliwo=%s | vip=%d | bistro=%d | zakupy=%d | zjazd=%d\n",
-           k.pid, nazwa_pojazdu(k.typ_pojazdu), nazwa_paliwa(k.paliwo),
-           k.vip, k.bistro, k.tylko_zakupy, k.zjazd_przed_zaplata);
-    fflush(stdout);
+    ipc_dolacz(&ipc);
 
-    if (k.paliwo == PALIWO_CNG_LNG || k.paliwo == PALIWO_H2) {
-        printf("[KIEROWCA PID=%d] Paliwo %s niedostepne - opuszczam stacje.\n",
-               k.pid, nazwa_paliwa(k.paliwo));
+    /* Oczekiwanie na wolne miejsce w ramach limitu max_kierowcow */
+    sem_opusc(ipc.sem_id, SEM_WJAZD);
+
+    sem_opusc(ipc.sem_id, SEM_STAN);
+    if (!ipc.stacja->stacja_otwarta || ipc.stacja->alarm_pozarowy) {
+        sem_podnies(ipc.sem_id, SEM_STAN);
+        sem_podnies(ipc.sem_id, SEM_WJAZD);
+        ipc_odlacz(&ipc);
         return 0;
     }
+    ipc.stacja->aktywni_kierowcy++;
+    aktywni = ipc.stacja->aktywni_kierowcy;
+    skala_ms = ipc.stacja->skala_czasu_ms;
+    sem_podnies(ipc.sem_id, SEM_STAN);
 
-    usleep(50000);
+    log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                  "Wjazd: %s | paliwo=%s | vip=%d | bistro=%d | zakupy=%d | zjazd=%d (na stacji=%d)",
+                  nazwa_pojazdu(k.typ_pojazdu), nazwa_paliwa(k.paliwo),
+                  k.vip, k.bistro, k.tylko_zakupy, k.zjazd_przed_zaplata, aktywni);
+
+    if (k.paliwo == PALIWO_CNG_LNG || k.paliwo == PALIWO_H2) {
+        log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                      "Paliwo %s niedostepne - natychmiastowy wyjazd.", nazwa_paliwa(k.paliwo));
+    } else {
+        /* Tymczasowy czas pobytu przed implementacja dystrybutorow i kas */
+        usleep((useconds_t)(skala_ms * 500));
+    }
+
+    sem_opusc(ipc.sem_id, SEM_STAN);
+    ipc.stacja->aktywni_kierowcy--;
+    ipc.stacja->obsluzeni_kierowcy++;
+    sem_podnies(ipc.sem_id, SEM_STAN);
+
+    sem_podnies(ipc.sem_id, SEM_WJAZD);
+    ipc_odlacz(&ipc);
     return 0;
 }
