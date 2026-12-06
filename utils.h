@@ -3,13 +3,13 @@
 
 #include "common.h"
 
-/* obsluga bledu funkcji systemowej z uzyciem errno i perror */
+/* Obsluga bledu funkcji systemowej z uzyciem errno i perror */
 void blad_systemowy(const char *komunikat);
 
-/* gupia walidacja i konwersja liczby calkowitej z zakresu [min, max] */
+/* Walidacja i konwersja liczby calkowitej z zakresu [min, max] */
 int wczytaj_int(const char *tekst, int min, int max, const char *nazwa_parametru);
 
-/* sprawdzenie limitu procesow uzytkownika (RLIMIT_NPROC) */
+/* Sprawdzenie limitu procesow uzytkownika (RLIMIT_NPROC) */
 void sprawdz_limit_procesow(int planowane_procesy);
 
 /* Nazwy tekstowe do logow i diagnostyki */
