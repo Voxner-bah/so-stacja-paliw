@@ -12,11 +12,14 @@ utils.o: utils.c utils.h common.h
 ipc.o: ipc.c ipc.h utils.h common.h
 	$(CC) $(CFLAGS) -c ipc.c -o ipc.o
 
-kierownik: kierownik.c utils.o common.h utils.h
-	$(CC) $(CFLAGS) kierownik.c utils.o -o kierownik
+logger.o: logger.c logger.h ipc.h utils.h common.h
+	$(CC) $(CFLAGS) -c logger.c -o logger.o
 
 main: main.c $(OBJS) common.h utils.h ipc.h logger.h
 	$(CC) $(CFLAGS) main.c $(OBJS) -o main
+
+kierownik: kierownik.c $(OBJS) common.h utils.h ipc.h logger.h
+	$(CC) $(CFLAGS) kierownik.c $(OBJS) -o kierownik
 
 kasjer: kasjer.c $(OBJS) common.h utils.h ipc.h logger.h
 	$(CC) $(CFLAGS) kasjer.c $(OBJS) -o kasjer
