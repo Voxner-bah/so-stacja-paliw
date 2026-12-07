@@ -33,8 +33,8 @@ void log_inicjalizuj(void) {
 }
 
 void log_zdarzenie(int sem_id, const char *rola, const char *format, ...) {
-    char tresc[256];
-    char linia[384];
+    char tresc[512];
+    char linia[640];
     char czas_str[16];
     time_t teraz;
     struct tm tm_buf;
@@ -52,6 +52,13 @@ void log_zdarzenie(int sem_id, const char *rola, const char *format, ...) {
 
     dlugosc = snprintf(linia, sizeof(linia), "[%s][%-10s][PID=%d] %s\n",
                        czas_str, rola, (int)getpid(), tresc);
+    if (dlugosc < 0) {
+        return;
+    }
+    if ((size_t)dlugosc >= sizeof(linia)) {
+        dlugosc = (int)(sizeof(linia) - 1);
+        linia[dlugosc - 1] = '\n';
+    }
 
     sem_opusc(sem_id, SEM_LOG);
 
