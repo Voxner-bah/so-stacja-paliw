@@ -16,7 +16,14 @@
 #define PLIK_LOGU "./symulacja.log"
 #define IPC_PROJ_SHM 'M'
 #define IPC_PROJ_SEM 'S'
+#define IPC_PROJ_MSG_KASA_BAZA 'A'
+#define IPC_PROJ_MSG_ODP 'R'
 #define IPC_UPRAWNIENIA 0600
+
+/* Typy komunikatow platnosci (nizsza wartosc = wyzszy priorytet w msgrcv) */
+#define MSG_TYP_VIP    1L
+#define MSG_TYP_ZWYKLY 2L
+#define MSG_TYP_KONIEC 3L
 
 /* Indeksy semaforow w zbiorze System V */
 typedef enum {
@@ -76,6 +83,25 @@ typedef struct {
     int tylko_zakupy;
     int zjazd_przed_zaplata;
 } Kierowca;
+
+/* Zadanie platnosci wysylane od kierowcy do wybranej kasy */
+typedef struct {
+    long mtype;
+    pid_t pid_kierowcy;
+    int id_kasy;
+    int nr_stanowiska;
+    RodzajPaliwa paliwo;
+    int vip;
+    int bistro;
+    int tylko_zakupy;
+} KomunikatPlatnosci;
+
+/* Potwierdzenie zaplaty wysylane z kasy do kierowcy (mtype = pid_kierowcy) */
+typedef struct {
+    long mtype;
+    int id_kasy;
+    int status;
+} KomunikatPotwierdzenia;
 
 /* Glowna struktura stanu stacji */
 typedef struct {
