@@ -33,12 +33,18 @@ static void ustaw_semafor(int sem_id, int nr, int wartosc) {
 
 void ipc_utworz(ZasobyIPC *ipc, int max_kierowcow) {
     int fd;
+    int i;
     key_t klucz_shm;
     key_t klucz_sem;
+    key_t klucz_msg;
 
     ipc->shm_id = -1;
     ipc->sem_id = -1;
+    ipc->msg_odp_id = -1;
     ipc->stacja = NULL;
+    for (i = 0; i < LICZBA_KAS; i++) {
+        ipc->msg_kasy_id[i] = -1;
+    }
 
     /* Utworzenie pliku klucza z minimalnymi prawami 0600 */
     fd = open(PLIK_KLUCZA_IPC, O_CREAT | O_RDWR, IPC_UPRAWNIENIA);
@@ -156,5 +162,23 @@ void sem_podnies(int sem_id, int nr_semafora) {
             continue;
         }
         blad_systemowy("semop(V)");
+    }
+}
+
+void msg_wyslij(int msg_id, const void *komunikat, size_t rozmiar_danych) {
+    while (msgsnd(msg_id, komunikat, rozmiar_danych, 0) == -1) {
+        if (errno == EINTR) {
+            continue;
+        }
+        blad_systemowy("msgsnd");
+    }
+}
+
+void msg_odbierz(int msg_id, void *komunikat, size_t rozmiar_danych, long typ) {
+    while (msgrcv(msg_id, komunikat, rozmiar_danych, typ, 0) == -1) {
+        if (errno == EINTR) {
+            continue;
+        }
+        blad_systemowy("msgrcv");
     }
 }
