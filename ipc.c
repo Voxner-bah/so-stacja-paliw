@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ipc.h>
+#include <sys/msg.h>
 #include <sys/sem.h>
 #include <sys/shm.h>
 #include <unistd.h>
@@ -78,11 +79,28 @@ void ipc_utworz(ZasobyIPC *ipc, int max_kierowcow) {
     ustaw_semafor(ipc->sem_id, SEM_STAN, 1);
     ustaw_semafor(ipc->sem_id, SEM_LOG, 1);
     ustaw_semafor(ipc->sem_id, SEM_WJAZD, max_kierowcow);
+
+    /* Kolejki zadan dla poszczegolnych kas oraz wspolna kolejka odpowiedzi */
+    for (i = 0; i < LICZBA_KAS; i++) {
+        klucz_msg = generuj_klucz(IPC_PROJ_MSG_KASA_BAZA + i);
+        ipc->msg_kasy_id[i] = msgget(klucz_msg, IPC_CREAT | IPC_UPRAWNIENIA);
+        if (ipc->msg_kasy_id[i] == -1) {
+            blad_systemowy("msgget(kasa)");
+        }
+    }
+
+    klucz_msg = generuj_klucz(IPC_PROJ_MSG_ODP);
+    ipc->msg_odp_id = msgget(klucz_msg, IPC_CREAT | IPC_UPRAWNIENIA);
+    if (ipc->msg_odp_id == -1) {
+        blad_systemowy("msgget(odp)");
+    }
 }
 
 void ipc_dolacz(ZasobyIPC *ipc) {
+    int i;
     key_t klucz_shm = generuj_klucz(IPC_PROJ_SHM);
     key_t klucz_sem = generuj_klucz(IPC_PROJ_SEM);
+    key_t klucz_msg;
 
     ipc->shm_id = shmget(klucz_shm, sizeof(StanStacji), 0);
     if (ipc->shm_id == -1) {
@@ -99,6 +117,20 @@ void ipc_dolacz(ZasobyIPC *ipc) {
     if (ipc->sem_id == -1) {
         blad_systemowy("semget(dolacz)");
     }
+
+    for (i = 0; i < LICZBA_KAS; i++) {
+        klucz_msg = generuj_klucz(IPC_PROJ_MSG_KASA_BAZA + i);
+        ipc->msg_kasy_id[i] = msgget(klucz_msg, 0);
+        if (ipc->msg_kasy_id[i] == -1) {
+            blad_systemowy("msgget(dolacz kasa)");
+        }
+    }
+
+    klucz_msg = generuj_klucz(IPC_PROJ_MSG_ODP);
+    ipc->msg_odp_id = msgget(klucz_msg, 0);
+    if (ipc->msg_odp_id == -1) {
+        blad_systemowy("msgget(dolacz odp)");
+    }
 }
 
 void ipc_odlacz(ZasobyIPC *ipc) {
@@ -111,6 +143,8 @@ void ipc_odlacz(ZasobyIPC *ipc) {
 }
 
 void ipc_usun(ZasobyIPC *ipc) {
+    int i;
+
     if (ipc->stacja != NULL) {
         if (shmdt(ipc->stacja) == -1) {
             perror("shmdt");
@@ -130,6 +164,22 @@ void ipc_usun(ZasobyIPC *ipc) {
             perror("semctl(IPC_RMID)");
         }
         ipc->sem_id = -1;
+    }
+
+    for (i = 0; i < LICZBA_KAS; i++) {
+        if (ipc->msg_kasy_id[i] != -1) {
+            if (msgctl(ipc->msg_kasy_id[i], IPC_RMID, NULL) == -1) {
+                perror("msgctl(IPC_RMID kasa)");
+            }
+            ipc->msg_kasy_id[i] = -1;
+        }
+    }
+
+    if (ipc->msg_odp_id != -1) {
+        if (msgctl(ipc->msg_odp_id, IPC_RMID, NULL) == -1) {
+            perror("msgctl(IPC_RMID odp)");
+        }
+        ipc->msg_odp_id = -1;
     }
 
     if (unlink(PLIK_KLUCZA_IPC) == -1 && errno != ENOENT) {
