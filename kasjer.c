@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include "common.h"
 #include "ipc.h"
@@ -7,10 +8,14 @@
 
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
+    KomunikatPlatnosci zadanie;
+    KomunikatPotwierdzenia potwierdzenie;
     int id_kasy = 1;
     int indeks;
     int czynna;
     int bistro;
+    int skala_ms;
+    int obsluzeni = 0;
     char rola[16];
 
     if (argc >= 2) {
@@ -25,15 +30,52 @@ int main(int argc, char *argv[]) {
     ipc.stacja->kasy[indeks].pid_kasjera = getpid();
     czynna = ipc.stacja->kasy[indeks].czynna;
     bistro = ipc.stacja->kasy[indeks].strefa_bistro;
+    skala_ms = ipc.stacja->skala_czasu_ms;
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     log_zdarzenie(ipc.sem_id, rola,
                   "Start stanowiska (czynna=%d, bistro=%d).", czynna, bistro);
 
-    /* Miejsce na obsluge kolejki komunikatow i skalowanie kas */
-    usleep(120000);
+    /* Petla obslugi kolejki kasy z priorytetem VIP (mtype: 1=VIP, 2=zwykly, 3=koniec) */
+    while (1) {
+        msg_odbierz(ipc.msg_kasy_id[indeks], &zadanie,
+                    sizeof(KomunikatPlatnosci) - sizeof(long), -MSG_TYP_KONIEC);
 
-    log_zdarzenie(ipc.sem_id, rola, "Koniec pracy.");
+        if (zadanie.mtype == MSG_TYP_KONIEC) {
+            break;
+        }
+
+        log_zdarzenie(ipc.sem_id, rola,
+                      "Obsluga PID=%d (paliwo=%s, vip=%d, bistro=%d, tylko_zakupy=%d).",
+                      (int)zadanie.pid_kierowcy, nazwa_paliwa(zadanie.paliwo),
+                      zadanie.vip, zadanie.bistro, zadanie.tylko_zakupy);
+
+        usleep((useconds_t)(skala_ms * (zadanie.bistro ? 350 : 200)));
+
+        sem_opusc(ipc.sem_id, SEM_STAN);
+        if (ipc.stacja->kasy[indeks].dlugosc_kolejki > 0) {
+            ipc.stacja->kasy[indeks].dlugosc_kolejki--;
+        }
+        if (zadanie.nr_stanowiska >= 0 && zadanie.nr_stanowiska < LICZBA_STANOWISK) {
+            ipc.stacja->stanowiska[zadanie.nr_stanowiska].licznik_zero = 1;
+        }
+        sem_podnies(ipc.sem_id, SEM_STAN);
+
+        memset(&potwierdzenie, 0, sizeof(potwierdzenie));
+        potwierdzenie.mtype = (long)zadanie.pid_kierowcy;
+        potwierdzenie.id_kasy = id_kasy;
+        potwierdzenie.status = 1;
+
+        msg_wyslij(ipc.msg_odp_id, &potwierdzenie,
+                   sizeof(KomunikatPotwierdzenia) - sizeof(long));
+
+        obsluzeni++;
+        log_zdarzenie(ipc.sem_id, rola,
+                      "Rozliczono PID=%d (stanowisko=%d).",
+                      (int)zadanie.pid_kierowcy, zadanie.nr_stanowiska);
+    }
+
+    log_zdarzenie(ipc.sem_id, rola, "Koniec pracy (obsluzono=%d).", obsluzeni);
     ipc_odlacz(&ipc);
     return 0;
 }
