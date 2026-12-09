@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include "common.h"
@@ -49,8 +50,13 @@ static void losuj_kierowce(Kierowca *k) {
 int main(void) {
     ZasobyIPC ipc;
     Kierowca k;
+    KomunikatPlatnosci zadanie;
+    KomunikatPotwierdzenia potwierdzenie;
     int aktywni;
     int skala_ms;
+    int wybrana_kasa;
+    int kolejka;
+    int obsluzony = 0;
 
     srand((unsigned int)(time(NULL) ^ getpid()));
     losuj_kierowce(&k);
@@ -81,13 +87,46 @@ int main(void) {
         log_zdarzenie(ipc.sem_id, "KIEROWCA",
                       "Paliwo %s niedostepne - natychmiastowy wyjazd.", nazwa_paliwa(k.paliwo));
     } else {
-        /* Tymczasowy czas pobytu przed implementacja dystrybutorow i kas */
-        usleep((useconds_t)(skala_ms * 500));
+        /* Tymczasowy czas pobytu przed implementacja dystrybutorow */
+        usleep((useconds_t)(skala_ms * 300));
+
+        sem_opusc(ipc.sem_id, SEM_STAN);
+        wybrana_kasa = wybierz_kase(ipc.stacja, k.bistro);
+        ipc.stacja->kasy[wybrana_kasa].dlugosc_kolejki++;
+        kolejka = ipc.stacja->kasy[wybrana_kasa].dlugosc_kolejki;
+        sem_podnies(ipc.sem_id, SEM_STAN);
+
+        log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                      "Ustawiam sie do kasy %d (kolejka=%d, vip=%d, bistro=%d).",
+                      wybrana_kasa + 1, kolejka, k.vip, k.bistro);
+
+        memset(&zadanie, 0, sizeof(zadanie));
+        zadanie.mtype = k.vip ? MSG_TYP_VIP : MSG_TYP_ZWYKLY;
+        zadanie.pid_kierowcy = k.pid;
+        zadanie.id_kasy = wybrana_kasa + 1;
+        zadanie.nr_stanowiska = -1;
+        zadanie.paliwo = k.paliwo;
+        zadanie.vip = k.vip;
+        zadanie.bistro = k.bistro;
+        zadanie.tylko_zakupy = k.tylko_zakupy;
+
+        msg_wyslij(ipc.msg_kasy_id[wybrana_kasa], &zadanie,
+                   sizeof(KomunikatPlatnosci) - sizeof(long));
+
+        msg_odbierz(ipc.msg_odp_id, &potwierdzenie,
+                    sizeof(KomunikatPotwierdzenia) - sizeof(long), (long)k.pid);
+
+        log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                      "Oplacono w kasie %d (status=%d) - wyjazd ze stacji.",
+                      potwierdzenie.id_kasy, potwierdzenie.status);
+        obsluzony = 1;
     }
 
     sem_opusc(ipc.sem_id, SEM_STAN);
     ipc.stacja->aktywni_kierowcy--;
-    ipc.stacja->obsluzeni_kierowcy++;
+    if (obsluzony) {
+        ipc.stacja->obsluzeni_kierowcy++;
+    }
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     sem_podnies(ipc.sem_id, SEM_WJAZD);
