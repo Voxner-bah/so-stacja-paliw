@@ -47,6 +47,37 @@ static void losuj_kierowce(Kierowca *k) {
     }
 }
 
+/* Wybor czynnej kasy o najkrotszej kolejce (z uwzglednieniem strefy bistro) */
+static int wybierz_kase(const StanStacji *stacja, int wymaga_bistro) {
+    int i;
+    int najlepsza = -1;
+
+    if (wymaga_bistro) {
+        for (i = 0; i < LICZBA_KAS; i++) {
+            if (stacja->kasy[i].czynna && stacja->kasy[i].strefa_bistro) {
+                if (najlepsza == -1 ||
+                    stacja->kasy[i].dlugosc_kolejki < stacja->kasy[najlepsza].dlugosc_kolejki) {
+                    najlepsza = i;
+                }
+            }
+        }
+        if (najlepsza != -1) {
+            return najlepsza;
+        }
+    }
+
+    for (i = 0; i < LICZBA_KAS; i++) {
+        if (stacja->kasy[i].czynna) {
+            if (najlepsza == -1 ||
+                stacja->kasy[i].dlugosc_kolejki < stacja->kasy[najlepsza].dlugosc_kolejki) {
+                najlepsza = i;
+            }
+        }
+    }
+
+    return (najlepsza != -1) ? najlepsza : 0;
+}
+
 int main(void) {
     ZasobyIPC ipc;
     Kierowca k;
