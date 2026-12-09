@@ -1,12 +1,15 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "common.h"
 #include "ipc.h"
 #include "logger.h"
 #include "utils.h"
+
+#define LICZBA_TESTOWYCH_KIEROWCOW 8
 
 /* Ustawienie poczatkowego stanu stacji */
 static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_ms) {
@@ -62,6 +65,39 @@ static pid_t uruchom_proces(const char *sciezka, const char *nazwa, const char *
     return pid;
 }
 
+/* Odbieranie wskazanych procesow kierowcow */
+static void czekaj_na_kierowcow(const pid_t *pidy, int liczba) {
+    int i;
+    int status;
+
+    for (i = 0; i < liczba; i++) {
+        while (waitpid(pidy[i], &status, 0) == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == ECHILD) {
+                break;
+            }
+            blad_systemowy("waitpid(kierowca)");
+        }
+    }
+}
+
+/* Wyslanie sygnalu zakonczenia pracy do wszystkich kas */
+static void zakoncz_kasy(const ZasobyIPC *ipc) {
+    KomunikatPlatnosci koniec;
+    int i;
+
+    memset(&koniec, 0, sizeof(koniec));
+    koniec.mtype = MSG_TYP_KONIEC;
+
+    for (i = 0; i < LICZBA_KAS; i++) {
+        koniec.id_kasy = i + 1;
+        msg_wyslij(ipc->msg_kasy_id[i], &koniec,
+                   sizeof(KomunikatPlatnosci) - sizeof(long));
+    }
+}
+
 /* Odbieranie zakonczonych procesow potomnych */
 static void czekaj_na_procesy(int liczba_procesow) {
     int zakonczone = 0;
@@ -84,10 +120,10 @@ static void czekaj_na_procesy(int liczba_procesow) {
 
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
+    pid_t pidy_kierowcow[LICZBA_TESTOWYCH_KIEROWCOW];
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
-    int liczba_testowych_kierowcow = 8;
-    int uruchomione = 0;
+    int pozostale_procesy = 0;
     int obsluzeni = 0;
     int i;
     char bufor_id[16];
@@ -109,24 +145,27 @@ int main(int argc, char *argv[]) {
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     log_zdarzenie(ipc.sem_id, "MAIN",
-                  "Utworzono IPC (shm_id=%d, sem_id=%d). Limit=%d, skala=%d ms.",
-                  ipc.shm_id, ipc.sem_id, max_kierowcow, skala_ms);
+                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d). Limit=%d, skala=%d ms.",
+                  ipc.shm_id, ipc.sem_id,
+                  ipc.msg_kasy_id[0], ipc.msg_kasy_id[1], ipc.msg_kasy_id[2],
+                  ipc.msg_odp_id, max_kierowcow, skala_ms);
 
     uruchom_proces("./kierownik", "kierownik", NULL);
-    uruchomione++;
+    pozostale_procesy++;
 
     for (i = 0; i < LICZBA_KAS; i++) {
         snprintf(bufor_id, sizeof(bufor_id), "%d", i + 1);
         uruchom_proces("./kasjer", "kasjer", bufor_id);
-        uruchomione++;
+        pozostale_procesy++;
     }
 
-    for (i = 0; i < liczba_testowych_kierowcow; i++) {
-        uruchom_proces("./kierowca", "kierowca", NULL);
-        uruchomione++;
+    for (i = 0; i < LICZBA_TESTOWYCH_KIEROWCOW; i++) {
+        pidy_kierowcow[i] = uruchom_proces("./kierowca", "kierowca", NULL);
     }
 
-    czekaj_na_procesy(uruchomione);
+    czekaj_na_kierowcow(pidy_kierowcow, LICZBA_TESTOWYCH_KIEROWCOW);
+    zakoncz_kasy(&ipc);
+    czekaj_na_procesy(pozostale_procesy);
 
     sem_opusc(ipc.sem_id, SEM_STAN);
     obsluzeni = ipc.stacja->obsluzeni_kierowcy;
