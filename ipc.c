@@ -79,6 +79,13 @@ void ipc_utworz(ZasobyIPC *ipc, int max_kierowcow) {
     ustaw_semafor(ipc->sem_id, SEM_STAN, 1);
     ustaw_semafor(ipc->sem_id, SEM_LOG, 1);
     ustaw_semafor(ipc->sem_id, SEM_WJAZD, max_kierowcow);
+    ustaw_semafor(ipc->sem_id, SEM_PARKING_PRIO, 0);
+    ustaw_semafor(ipc->sem_id, SEM_PARKING_BISTRO, 0);
+
+    for (i = 0; i < LICZBA_STANOWISK; i++) {
+        ustaw_semafor(ipc->sem_id, SEM_MIEJSCE(i), 1);
+        ustaw_semafor(ipc->sem_id, SEM_LICZNIK(i), 1);
+    }
 
     /* Kolejki zadan dla poszczegolnych kas oraz wspolna kolejka odpowiedzi */
     for (i = 0; i < LICZBA_KAS; i++) {
