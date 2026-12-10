@@ -27,11 +27,18 @@
 
 /* Indeksy semaforow w zbiorze System V */
 typedef enum {
-    SEM_STAN = 0,   /* Muteks ochrony pamieci dzielonej */
-    SEM_LOG,        /* Muteks zapisu do pliku logow */
-    SEM_WJAZD,      /* Limit jednoczesnie obecnych kierowcow na stacji */
-    SEM_LICZBA
+    SEM_STAN = 0,                                           /* Muteks ochrony pamieci dzielonej */
+    SEM_LOG,                                                /* Muteks zapisu do pliku logow */
+    SEM_WJAZD,                                              /* Limit jednoczesnie obecnych kierowcow na stacji */
+    SEM_PARKING_PRIO,                                       /* Kolejka na parking: priorytet dla tankujacych */
+    SEM_PARKING_BISTRO,                                     /* Kolejka na parking: klienci tylko do bistro */
+    SEM_MIEJSCE_BAZA,                                       /* Fizyczne miejsca stanowisk [0..LICZBA_STANOWISK-1] */
+    SEM_LICZNIK_BAZA = SEM_MIEJSCE_BAZA + LICZBA_STANOWISK, /* Liczniki 0.00 stanowisk [0..LICZBA_STANOWISK-1] */
+    SEM_LICZBA = SEM_LICZNIK_BAZA + LICZBA_STANOWISK
 } IndeksSemafora;
+
+#define SEM_MIEJSCE(i) (SEM_MIEJSCE_BAZA + (i))
+#define SEM_LICZNIK(i) (SEM_LICZNIK_BAZA + (i))
 
 /* Rodzaje paliw i napedow */
 typedef enum {
@@ -110,6 +117,8 @@ typedef struct {
     pid_t pid_main;
     pid_t pid_kierownika;
     int zajete_miejsca_parkingowe;
+    int czekajacy_parking_prio;
+    int czekajacy_parking_bistro;
     int aktywni_kierowcy;
     int obsluzeni_kierowcy;
     int max_kierowcow;
