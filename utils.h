@@ -12,6 +12,9 @@ int wczytaj_int(const char *tekst, int min, int max, const char *nazwa_parametru
 /* Sprawdzenie limitu procesow uzytkownika (RLIMIT_NPROC) */
 void sprawdz_limit_procesow(int planowane_procesy);
 
+/* Opoznienie w milisekundach odporne na EINTR */
+void spij_ms(int ms);
+
 /* Nazwy tekstowe do logow i diagnostyki */
 const char *nazwa_paliwa(RodzajPaliwa p);
 const char *nazwa_pojazdu(TypPojazdu t);
