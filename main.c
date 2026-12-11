@@ -10,6 +10,8 @@
 #include "utils.h"
 
 #define LICZBA_TESTOWYCH_KIEROWCOW 8
+#define LICZBA_KIEROWCOW_DOMYSLNIE 16
+#define MAX_PULA_KIEROWCOW 500
 
 /* Ustawienie poczatkowego stanu stacji */
 static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_ms) {
@@ -35,6 +37,8 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_
     stacja->pid_main = getpid();
     stacja->pid_kierownika = 0;
     stacja->zajete_miejsca_parkingowe = 0;
+    stacja->czekajacy_parking_prio = 0;
+    stacja->czekajacy_parking_bistro = 0;
     stacja->aktywni_kierowcy = 0;
     stacja->obsluzeni_kierowcy = 0;
     stacja->max_kierowcow = max_kierowcow;
@@ -121,8 +125,10 @@ static void czekaj_na_procesy(int liczba_procesow) {
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
     pid_t pidy_kierowcow[LICZBA_TESTOWYCH_KIEROWCOW];
+    pid_t pidy_kierowcow[MAX_PULA_KIEROWCOW];
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
+    int liczba_kierowcow = LICZBA_KIEROWCOW_DOMYSLNIE;
     int pozostale_procesy = 0;
     int obsluzeni = 0;
     int i;
