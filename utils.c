@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <time.h>
 #include "utils.h"
 
 void blad_systemowy(const char *komunikat) {
@@ -46,6 +47,26 @@ void sprawdz_limit_procesow(int planowane_procesy) {
         fprintf(stderr, "Blad: planowana liczba procesow (%d) przekracza limit uzytkownika (%lu).\n",
                 planowane_procesy, (unsigned long)rl.rlim_cur);
         exit(EXIT_FAILURE);
+    }
+}
+
+void spij_ms(int ms) {
+    struct timespec req;
+    struct timespec rem;
+
+    if (ms <= 0) {
+        return;
+    }
+
+    req.tv_sec = ms / 1000;
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+
+    while (nanosleep(&req, &rem) == -1) {
+        if (errno == EINTR) {
+            req = rem;
+            continue;
+        }
+        blad_systemowy("nanosleep");
     }
 }
 
