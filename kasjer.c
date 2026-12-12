@@ -50,7 +50,7 @@ int main(int argc, char *argv[]) {
                       (int)zadanie.pid_kierowcy, nazwa_paliwa(zadanie.paliwo),
                       zadanie.vip, zadanie.bistro, zadanie.tylko_zakupy);
 
-        usleep((useconds_t)(skala_ms * (zadanie.bistro ? 350 : 200)));
+        spij_ms((skala_ms * (zadanie.bistro ? 35 : 20) + 99) / 100);
 
         sem_opusc(ipc.sem_id, SEM_STAN);
         if (ipc.stacja->kasy[indeks].dlugosc_kolejki > 0) {
@@ -61,6 +61,11 @@ int main(int argc, char *argv[]) {
         }
         sem_podnies(ipc.sem_id, SEM_STAN);
 
+        /* Zwolnienie blokady licznika 0.00 dla kolejnego kierowcy na stanowisku */
+        if (zadanie.nr_stanowiska >= 0 && zadanie.nr_stanowiska < LICZBA_STANOWISK) {
+            sem_podnies(ipc.sem_id, SEM_LICZNIK(zadanie.nr_stanowiska));
+        }
+
         memset(&potwierdzenie, 0, sizeof(potwierdzenie));
         potwierdzenie.mtype = (long)zadanie.pid_kierowcy;
         potwierdzenie.id_kasy = id_kasy;
@@ -70,9 +75,15 @@ int main(int argc, char *argv[]) {
                    sizeof(KomunikatPotwierdzenia) - sizeof(long));
 
         obsluzeni++;
-        log_zdarzenie(ipc.sem_id, rola,
-                      "Rozliczono PID=%d (stanowisko=%d).",
-                      (int)zadanie.pid_kierowcy, zadanie.nr_stanowiska);
+        if (zadanie.nr_stanowiska >= 0) {
+            log_zdarzenie(ipc.sem_id, rola,
+                          "Rozliczono PID=%d - wyzerowano licznik 0.00 stanowiska %d.",
+                          (int)zadanie.pid_kierowcy, zadanie.nr_stanowiska + 1);
+        } else {
+            log_zdarzenie(ipc.sem_id, rola,
+                          "Rozliczono PID=%d (tylko bistro).",
+                          (int)zadanie.pid_kierowcy);
+        }
     }
 
     log_zdarzenie(ipc.sem_id, rola, "Koniec pracy (obsluzono=%d).", obsluzeni);
