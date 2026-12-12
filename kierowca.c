@@ -47,6 +47,99 @@ static void losuj_kierowce(Kierowca *k) {
     }
 }
 
+/* Sprawdzenie czy stanowisko o indeksie idx (0..9) obsluguje dany pojazd i paliwo */
+static int stanowisko_pasuje(int idx, const Kierowca *k) {
+    if (k->paliwo == PALIWO_EV || k->typ_pojazdu == POJAZD_ELEKTRYCZNY) {
+        return (idx >= LICZBA_DYSTRYBUTOROW && idx < LICZBA_STANOWISK);
+    }
+    if (k->typ_pojazdu == POJAZD_CIEZAROWY || k->typ_pojazdu == POJAZD_AUTOBUS) {
+        return (idx == 7); /* Stanowisko 8: wylacznie ciezarowki i autobusy (B7/B10) */
+    }
+    if (k->paliwo == PALIWO_LPG) {
+        return (idx == 6); /* Stanowisko 7: jedyne z LPG */
+    }
+    if (k->paliwo == PALIWO_E5 || k->paliwo == PALIWO_E10 ||
+        k->paliwo == PALIWO_B7 || k->paliwo == PALIWO_B10) {
+        return (idx >= 0 && idx <= 6); /* Stanowiska 1-7 dla aut osobowych */
+    }
+    return 0;
+}
+
+/* Wybor pasujacego otwartego stanowiska o najkrotszej kolejce */
+static int wybierz_stanowisko(const StanStacji *stacja, const Kierowca *k) {
+    int i;
+    int najlepsze = -1;
+    int min_obciazenie = 0;
+
+    for (i = 0; i < LICZBA_STANOWISK; i++) {
+        int obciazenie;
+        if (!stanowisko_pasuje(i, k) || !stacja->stanowiska[i].otwarte) {
+            continue;
+        }
+        obciazenie = stacja->stanowiska[i].dlugosc_kolejki +
+                     stacja->stanowiska[i].zajete +
+                     (stacja->stanowiska[i].licznik_zero ? 0 : 1);
+        if (najlepsze == -1 || obciazenie < min_obciazenie) {
+            najlepsze = i;
+            min_obciazenie = obciazenie;
+        }
+    }
+
+    return najlepsze;
+}
+
+/* Zajecie miejsca na parkingu z wyzszym priorytetem dla tankujacych przed zaplata */
+static int parking_zajmij(ZasobyIPC *ipc, int priorytet) {
+    int zajete;
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+    if (ipc->stacja->zajete_miejsca_parkingowe < MIEJSCA_PARKINGOWE &&
+        (priorytet || ipc->stacja->czekajacy_parking_prio == 0)) {
+        ipc->stacja->zajete_miejsca_parkingowe++;
+        zajete = ipc->stacja->zajete_miejsca_parkingowe;
+        sem_podnies(ipc->sem_id, SEM_STAN);
+        return zajete;
+    }
+
+    if (priorytet) {
+        ipc->stacja->czekajacy_parking_prio++;
+        sem_podnies(ipc->sem_id, SEM_STAN);
+        log_zdarzenie(ipc->sem_id, "KIEROWCA",
+                      "Parking pelny - czekam z PRIORYTETEM (po tankowaniu).");
+        sem_opusc(ipc->sem_id, SEM_PARKING_PRIO);
+    } else {
+        ipc->stacja->czekajacy_parking_bistro++;
+        sem_podnies(ipc->sem_id, SEM_STAN);
+        log_zdarzenie(ipc->sem_id, "KIEROWCA",
+                      "Parking pelny - czekam w kolejce bistro.");
+        sem_opusc(ipc->sem_id, SEM_PARKING_BISTRO);
+    }
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+    zajete = ipc->stacja->zajete_miejsca_parkingowe;
+    sem_podnies(ipc->sem_id, SEM_STAN);
+    return zajete;
+}
+
+/* Zwolnienie miejsca na parkingu z przekazaniem pierwszenstwa tankujacym */
+static int parking_zwolnij(ZasobyIPC *ipc) {
+    int zajete;
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+    if (ipc->stacja->czekajacy_parking_prio > 0) {
+        ipc->stacja->czekajacy_parking_prio--;
+        sem_podnies(ipc->sem_id, SEM_PARKING_PRIO);
+    } else if (ipc->stacja->czekajacy_parking_bistro > 0) {
+        ipc->stacja->czekajacy_parking_bistro--;
+        sem_podnies(ipc->sem_id, SEM_PARKING_BISTRO);
+    } else if (ipc->stacja->zajete_miejsca_parkingowe > 0) {
+        ipc->stacja->zajete_miejsca_parkingowe--;
+    }
+    zajete = ipc->stacja->zajete_miejsca_parkingowe;
+    sem_podnies(ipc->sem_id, SEM_STAN);
+    return zajete;
+}
+
 /* Wybor czynnej kasy o najkrotszej kolejce (z uwzglednieniem strefy bistro) */
 static int wybierz_kase(const StanStacji *stacja, int wymaga_bistro) {
     int i;
@@ -78,18 +171,52 @@ static int wybierz_kase(const StanStacji *stacja, int wymaga_bistro) {
     return (najlepsza != -1) ? najlepsza : 0;
 }
 
+/* Ustawienie sie do kasy, wyslanie zadania platnosci i odbior potwierdzenia */
+static void zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska) {
+    KomunikatPlatnosci zadanie;
+    KomunikatPotwierdzenia potwierdzenie;
+    int wybrana_kasa;
+    int kolejka;
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+    wybrana_kasa = wybierz_kase(ipc->stacja, k->bistro);
+    ipc->stacja->kasy[wybrana_kasa].dlugosc_kolejki++;
+    kolejka = ipc->stacja->kasy[wybrana_kasa].dlugosc_kolejki;
+    sem_podnies(ipc->sem_id, SEM_STAN);
+
+    log_zdarzenie(ipc->sem_id, "KIEROWCA",
+                  "Ustawiam sie do kasy %d (kolejka=%d, vip=%d, bistro=%d).",
+                  wybrana_kasa + 1, kolejka, k->vip, k->bistro);
+
+    memset(&zadanie, 0, sizeof(zadanie));
+    zadanie.mtype = k->vip ? MSG_TYP_VIP : MSG_TYP_ZWYKLY;
+    zadanie.pid_kierowcy = k->pid;
+    zadanie.id_kasy = wybrana_kasa + 1;
+    zadanie.nr_stanowiska = nr_stanowiska;
+    zadanie.paliwo = k->paliwo;
+    zadanie.vip = k->vip;
+    zadanie.bistro = k->bistro;
+    zadanie.tylko_zakupy = k->tylko_zakupy;
+
+    msg_wyslij(ipc->msg_kasy_id[wybrana_kasa], &zadanie,
+               sizeof(KomunikatPlatnosci) - sizeof(long));
+
+    msg_odbierz(ipc->msg_odp_id, &potwierdzenie,
+                sizeof(KomunikatPotwierdzenia) - sizeof(long), (long)k->pid);
+
+    log_zdarzenie(ipc->sem_id, "KIEROWCA",
+                  "Oplacono w kasie %d (status=%d).",
+                  potwierdzenie.id_kasy, potwierdzenie.status);
+}
+
 int main(void) {
     ZasobyIPC ipc;
     Kierowca k;
-    KomunikatPlatnosci zadanie;
-    KomunikatPotwierdzenia potwierdzenie;
     int aktywni;
     int skala_ms;
-    int wybrana_kasa;
-    int kolejka;
     int obsluzony = 0;
 
-    srand((unsigned int)(time(NULL) ^ getpid()));
+    srand((unsigned int)(time(NULL) ^ (getpid() * 2654435761U)));
     losuj_kierowce(&k);
 
     ipc_dolacz(&ipc);
@@ -117,40 +244,124 @@ int main(void) {
     if (k.paliwo == PALIWO_CNG_LNG || k.paliwo == PALIWO_H2) {
         log_zdarzenie(ipc.sem_id, "KIEROWCA",
                       "Paliwo %s niedostepne - natychmiastowy wyjazd.", nazwa_paliwa(k.paliwo));
+    } else if (k.tylko_zakupy) {
+        int zajete_park = parking_zajmij(&ipc, 0);
+        log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                      "Zaparkowano (tylko bistro, zajete=%d/%d).",
+                      zajete_park, MIEJSCA_PARKINGOWE);
+
+        zaplac_w_kasie(&ipc, &k, -1);
+
+        zajete_park = parking_zwolnij(&ipc);
+        log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                      "Wyjazd z parkingu (zajete=%d/%d) - opuszczenie stacji.",
+                      zajete_park, MIEJSCA_PARKINGOWE);
+        obsluzony = 1;
     } else {
-        /* Tymczasowy czas pobytu przed implementacja dystrybutorow */
-        usleep((useconds_t)(skala_ms * 300));
+        int nr_st;
+        int kolejka_st;
+        int licznik_byl_zero;
+        int minuty_sym;
+        int czas_ms;
 
         sem_opusc(ipc.sem_id, SEM_STAN);
-        wybrana_kasa = wybierz_kase(ipc.stacja, k.bistro);
-        ipc.stacja->kasy[wybrana_kasa].dlugosc_kolejki++;
-        kolejka = ipc.stacja->kasy[wybrana_kasa].dlugosc_kolejki;
+        nr_st = wybierz_stanowisko(ipc.stacja, &k);
+        if (nr_st != -1) {
+            ipc.stacja->stanowiska[nr_st].dlugosc_kolejki++;
+            kolejka_st = ipc.stacja->stanowiska[nr_st].dlugosc_kolejki;
+        } else {
+            kolejka_st = 0;
+        }
         sem_podnies(ipc.sem_id, SEM_STAN);
 
-        log_zdarzenie(ipc.sem_id, "KIEROWCA",
-                      "Ustawiam sie do kasy %d (kolejka=%d, vip=%d, bistro=%d).",
-                      wybrana_kasa + 1, kolejka, k.vip, k.bistro);
+        if (nr_st == -1) {
+            log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                          "Brak otwartego stanowiska dla %s (%s) - wyjazd.",
+                          nazwa_pojazdu(k.typ_pojazdu), nazwa_paliwa(k.paliwo));
+        } else {
+            log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                          "Kolejka do stanowiska %d (dlugosc=%d, %s/%s).",
+                          nr_st + 1, kolejka_st,
+                          nazwa_pojazdu(k.typ_pojazdu), nazwa_paliwa(k.paliwo));
 
-        memset(&zadanie, 0, sizeof(zadanie));
-        zadanie.mtype = k.vip ? MSG_TYP_VIP : MSG_TYP_ZWYKLY;
-        zadanie.pid_kierowcy = k.pid;
-        zadanie.id_kasy = wybrana_kasa + 1;
-        zadanie.nr_stanowiska = -1;
-        zadanie.paliwo = k.paliwo;
-        zadanie.vip = k.vip;
-        zadanie.bistro = k.bistro;
-        zadanie.tylko_zakupy = k.tylko_zakupy;
+            /* 1. Oczekiwanie na fizyczne zwolnienie stanowiska */
+            sem_opusc(ipc.sem_id, SEM_MIEJSCE(nr_st));
 
-        msg_wyslij(ipc.msg_kasy_id[wybrana_kasa], &zadanie,
-                   sizeof(KomunikatPlatnosci) - sizeof(long));
+            sem_opusc(ipc.sem_id, SEM_STAN);
+            licznik_byl_zero = ipc.stacja->stanowiska[nr_st].licznik_zero;
+            sem_podnies(ipc.sem_id, SEM_STAN);
 
-        msg_odbierz(ipc.msg_odp_id, &potwierdzenie,
-                    sizeof(KomunikatPotwierdzenia) - sizeof(long), (long)k.pid);
+            if (!licznik_byl_zero) {
+                log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                              "Podjechano pod stanowisko %d - czekam na wyzerowanie licznika 0.00.",
+                              nr_st + 1);
+            }
 
-        log_zdarzenie(ipc.sem_id, "KIEROWCA",
-                      "Oplacono w kasie %d (status=%d) - wyjazd ze stacji.",
-                      potwierdzenie.id_kasy, potwierdzenie.status);
-        obsluzony = 1;
+            /* 2. Oczekiwanie na wyzerowanie licznika 0.00 przez kase */
+            sem_opusc(ipc.sem_id, SEM_LICZNIK(nr_st));
+
+            sem_opusc(ipc.sem_id, SEM_STAN);
+            if (ipc.stacja->stanowiska[nr_st].dlugosc_kolejki > 0) {
+                ipc.stacja->stanowiska[nr_st].dlugosc_kolejki--;
+            }
+            ipc.stacja->stanowiska[nr_st].zajete = 1;
+            ipc.stacja->stanowiska[nr_st].licznik_zero = 0;
+            ipc.stacja->stanowiska[nr_st].obecny_kierowca = k.pid;
+            sem_podnies(ipc.sem_id, SEM_STAN);
+
+            if (k.paliwo == PALIWO_EV) {
+                minuty_sym = 40 + (rand() % 21); /* 40-60 min symulacyjnych */
+            } else {
+                minuty_sym = 3 + (rand() % 4);   /* 3-6 min symulacyjnych */
+            }
+            czas_ms = (minuty_sym * skala_ms + 9) / 10;
+
+            log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                          "Start %s na stanowisku %d (licznik=0.00, czas=%d min sym.).",
+                          (k.paliwo == PALIWO_EV) ? "ladowania EV" : "tankowania",
+                          nr_st + 1, minuty_sym);
+
+            spij_ms(czas_ms);
+
+            if (k.zjazd_przed_zaplata) {
+                int zajete_park;
+
+                /* Zwolnienie fizycznego miejsca, ale licznik pozostaje zablokowany do zaplaty */
+                sem_opusc(ipc.sem_id, SEM_STAN);
+                ipc.stacja->stanowiska[nr_st].zajete = 0;
+                ipc.stacja->stanowiska[nr_st].obecny_kierowca = 0;
+                sem_podnies(ipc.sem_id, SEM_STAN);
+                sem_podnies(ipc.sem_id, SEM_MIEJSCE(nr_st));
+
+                log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                              "Zjazd ze stanowiska %d na parking przed zaplata (licznik zablokowany).",
+                              nr_st + 1);
+
+                zajete_park = parking_zajmij(&ipc, 1);
+                log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                              "Zaparkowano przed zaplata (zajete=%d/%d).",
+                              zajete_park, MIEJSCA_PARKINGOWE);
+
+                zaplac_w_kasie(&ipc, &k, nr_st);
+
+                zajete_park = parking_zwolnij(&ipc);
+                log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                              "Wyjazd z parkingu (zajete=%d/%d) - opuszczenie stacji.",
+                              zajete_park, MIEJSCA_PARKINGOWE);
+            } else {
+                zaplac_w_kasie(&ipc, &k, nr_st);
+
+                sem_opusc(ipc.sem_id, SEM_STAN);
+                ipc.stacja->stanowiska[nr_st].zajete = 0;
+                ipc.stacja->stanowiska[nr_st].obecny_kierowca = 0;
+                sem_podnies(ipc.sem_id, SEM_STAN);
+                sem_podnies(ipc.sem_id, SEM_MIEJSCE(nr_st));
+
+                log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                              "Zwolniono stanowisko %d - wyjazd ze stacji.", nr_st + 1);
+            }
+            obsluzony = 1;
+        }
     }
 
     sem_opusc(ipc.sem_id, SEM_STAN);
