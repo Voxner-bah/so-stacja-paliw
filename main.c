@@ -9,7 +9,6 @@
 #include "logger.h"
 #include "utils.h"
 
-#define LICZBA_TESTOWYCH_KIEROWCOW 8
 #define LICZBA_KIEROWCOW_DOMYSLNIE 16
 #define MAX_PULA_KIEROWCOW 500
 
@@ -124,7 +123,6 @@ static void czekaj_na_procesy(int liczba_procesow) {
 
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
-    pid_t pidy_kierowcow[LICZBA_TESTOWYCH_KIEROWCOW];
     pid_t pidy_kierowcow[MAX_PULA_KIEROWCOW];
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
@@ -140,8 +138,11 @@ int main(int argc, char *argv[]) {
     if (argc >= 3) {
         skala_ms = wczytaj_int(argv[2], 1, 5000, "skala_czasu_ms");
     }
+    if (argc >= 4) {
+        liczba_kierowcow = wczytaj_int(argv[3], 1, MAX_PULA_KIEROWCOW, "liczba_kierowcow");
+    }
 
-    sprawdz_limit_procesow(max_kierowcow + LICZBA_KAS + 5);
+    sprawdz_limit_procesow(liczba_kierowcow + LICZBA_KAS + 5);
 
     log_inicjalizuj();
     ipc_utworz(&ipc, max_kierowcow);
@@ -151,10 +152,10 @@ int main(int argc, char *argv[]) {
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     log_zdarzenie(ipc.sem_id, "MAIN",
-                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d). Limit=%d, skala=%d ms.",
+                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d). Limit=%d, skala=%d ms, pula=%d.",
                   ipc.shm_id, ipc.sem_id,
                   ipc.msg_kasy_id[0], ipc.msg_kasy_id[1], ipc.msg_kasy_id[2],
-                  ipc.msg_odp_id, max_kierowcow, skala_ms);
+                  ipc.msg_odp_id, max_kierowcow, skala_ms, liczba_kierowcow);
 
     uruchom_proces("./kierownik", "kierownik", NULL);
     pozostale_procesy++;
@@ -165,11 +166,11 @@ int main(int argc, char *argv[]) {
         pozostale_procesy++;
     }
 
-    for (i = 0; i < LICZBA_TESTOWYCH_KIEROWCOW; i++) {
+    for (i = 0; i < liczba_kierowcow; i++) {
         pidy_kierowcow[i] = uruchom_proces("./kierowca", "kierowca", NULL);
     }
 
-    czekaj_na_kierowcow(pidy_kierowcow, LICZBA_TESTOWYCH_KIEROWCOW);
+    czekaj_na_kierowcow(pidy_kierowcow, liczba_kierowcow);
     zakoncz_kasy(&ipc);
     czekaj_na_procesy(pozostale_procesy);
 
