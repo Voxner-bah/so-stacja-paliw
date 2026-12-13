@@ -239,3 +239,67 @@ void msg_odbierz(int msg_id, void *komunikat, size_t rozmiar_danych, long typ) {
         blad_systemowy("msgrcv");
     }
 }
+
+int ipc_skaluj_kasy(ZasobyIPC *ipc, int pozwol_otworzyc, int pozwol_zamknac, ZmianaKas *wynik) {
+    int i;
+    int godzina;
+    int min_kas;
+    int czynne = 0;
+    int suma_kolejek = 0;
+    int przeciazona = 0;
+    int otwarta = 0;
+    int zamknieta = 0;
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+
+    godzina = ipc->stacja->godzina_symulacji;
+    min_kas = (godzina >= 9 && godzina < 18) ? 2 : 1;
+
+    for (i = 0; i < LICZBA_KAS; i++) {
+        suma_kolejek += ipc->stacja->kasy[i].dlugosc_kolejki;
+        if (ipc->stacja->kasy[i].czynna) {
+            czynne++;
+            if (ipc->stacja->kasy[i].dlugosc_kolejki > 5) {
+                przeciazona = 1;
+            }
+        }
+    }
+
+    /* Otwarcie kolejnej kasy przy minimum godzinowym lub kolejce > 5 osob */
+    if (czynne < min_kas || (pozwol_otworzyc && przeciazona && czynne < LICZBA_KAS)) {
+        for (i = 0; i < LICZBA_KAS; i++) {
+            if (!ipc->stacja->kasy[i].czynna) {
+                ipc->stacja->kasy[i].czynna = 1;
+                czynne++;
+                otwarta = i + 1;
+                break;
+            }
+        }
+    } else if (pozwol_zamknac && !przeciazona && czynne > min_kas) {
+        /* Warunek K / (N - 1) < 5 zapisany bez bledu dzielenia calkowitego */
+        if (suma_kolejek < 5 * (czynne - 1)) {
+            /* Zamykamy od najwyzszego numeru; kasa 1 (bistro) pozostaje zawsze czynna */
+            for (i = LICZBA_KAS - 1; i >= 1; i--) {
+                if (ipc->stacja->kasy[i].czynna) {
+                    ipc->stacja->kasy[i].czynna = 0;
+                    czynne--;
+                    zamknieta = i + 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    ipc->stacja->czynne_kasy = czynne;
+
+    if (wynik != NULL) {
+        wynik->otwarta_kasa = otwarta;
+        wynik->zamknieta_kasa = zamknieta;
+        wynik->suma_kolejek = suma_kolejek;
+        wynik->czynne_kasy = czynne;
+        wynik->godzina = godzina;
+    }
+
+    sem_podnies(ipc->sem_id, SEM_STAN);
+    return (otwarta != 0 || zamknieta != 0) ? 1 : 0;
+}
