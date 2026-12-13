@@ -25,8 +25,20 @@ void ipc_odlacz(ZasobyIPC *ipc);
 void sem_opusc(int sem_id, int nr_semafora);
 void sem_podnies(int sem_id, int nr_semafora);
 
+/* Wynik oceny otwierania lub zamykania kas */
+typedef struct {
+    int otwarta_kasa;    /* Numer kasy 1..LICZBA_KAS lub 0 */
+    int zamknieta_kasa;  /* Numer kasy 1..LICZBA_KAS lub 0 */
+    int suma_kolejek;    /* Laczna liczba klientow K */
+    int czynne_kasy;     /* Liczba czynnych kas N po zmianie */
+    int godzina;         /* Bieżąca godzina symulacji */
+} ZmianaKas;
+
 /* Operacje na kolejkach komunikatow System V */
 void msg_wyslij(int msg_id, const void *komunikat, size_t rozmiar_danych);
 void msg_odbierz(int msg_id, void *komunikat, size_t rozmiar_danych, long typ);
+
+/* Dynamiczne otwieranie (>5 osob) i zamykanie (K/(N-1)<5) kas z uwzglednieniem godziny */
+int ipc_skaluj_kasy(ZasobyIPC *ipc, int pozwol_otworzyc, int pozwol_zamknac, ZmianaKas *wynik);
 
 #endif
