@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "common.h"
 #include "ipc.h"
@@ -13,8 +14,10 @@
 #define MAX_PULA_KIEROWCOW 500
 
 /* Ustawienie poczatkowego stanu stacji */
-static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_ms) {
+static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow,
+                               int skala_ms, int godzina_start) {
     int i;
+    int min_kas = (godzina_start >= 9 && godzina_start < 18) ? 2 : 1;
 
     for (i = 0; i < LICZBA_STANOWISK; i++) {
         stacja->stanowiska[i].id = i + 1;
@@ -28,7 +31,7 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_
     for (i = 0; i < LICZBA_KAS; i++) {
         stacja->kasy[i].id = i + 1;
         stacja->kasy[i].strefa_bistro = (i == 0) ? 1 : 0;
-        stacja->kasy[i].czynna = (i < 2) ? 1 : 0;
+        stacja->kasy[i].czynna = (i < min_kas) ? 1 : 0;
         stacja->kasy[i].dlugosc_kolejki = 0;
         stacja->kasy[i].pid_kasjera = 0;
     }
@@ -41,8 +44,8 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow, int skala_
     stacja->aktywni_kierowcy = 0;
     stacja->obsluzeni_kierowcy = 0;
     stacja->max_kierowcow = max_kierowcow;
-    stacja->czynne_kasy = 2;
-    stacja->godzina_symulacji = 9;
+    stacja->czynne_kasy = min_kas;
+    stacja->godzina_symulacji = godzina_start;
     stacja->skala_czasu_ms = skala_ms;
     stacja->stacja_otwarta = 1;
     stacja->alarm_pozarowy = 0;
@@ -68,20 +71,60 @@ static pid_t uruchom_proces(const char *sciezka, const char *nazwa, const char *
     return pid;
 }
 
-/* Odbieranie wskazanych procesow kierowcow */
-static void czekaj_na_kierowcow(const pid_t *pidy, int liczba) {
+/* Sprawdzenie czy PID nalezy do stalego procesu obslugi (kierownik/kasjer) */
+static int czy_proces_obslugi(pid_t pid, pid_t pid_kierownika, const pid_t *pidy_kasjerow) {
     int i;
-    int status;
+    if (pid == pid_kierownika) {
+        return 1;
+    }
+    for (i = 0; i < LICZBA_KAS; i++) {
+        if (pid == pidy_kasjerow[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
-    for (i = 0; i < liczba; i++) {
-        while (waitpid(pidy[i], &status, 0) == -1) {
-            if (errno == EINTR) {
-                continue;
+/* Odbior zakonczonych procesow potomnych (blokujaco lub WNOHANG) */
+static int odbierz_potomkow(int opcje, pid_t pid_kierownika, const pid_t *pidy_kasjerow,
+                            int *zywi_kierowcy, int *odebrani_kierowcy, int *pozostala_obsluga) {
+    int status;
+    int odebrano = 0;
+
+    while (1) {
+        pid_t pid = waitpid(-1, &status, opcje);
+        if (pid > 0) {
+            odebrano++;
+            if (czy_proces_obslugi(pid, pid_kierownika, pidy_kasjerow)) {
+                if (*pozostala_obsluga > 0) {
+                    (*pozostala_obsluga)--;
+                }
+            } else {
+                if (*zywi_kierowcy > 0) {
+                    (*zywi_kierowcy)--;
+                }
+                (*odebrani_kierowcy)++;
             }
-            if (errno == ECHILD) {
+            if (opcje == 0) {
                 break;
             }
-            blad_systemowy("waitpid(kierowca)");
+            continue;
+        }
+        if (pid == 0) {
+            break;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == ECHILD) {
+            break;
+        }
+        blad_systemowy("waitpid");
+    }
+
+    return odebrano;
+}
+
         }
     }
 }
