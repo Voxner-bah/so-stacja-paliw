@@ -10,12 +10,15 @@ int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
     KomunikatPlatnosci zadanie;
     KomunikatPotwierdzenia potwierdzenie;
+    ZmianaKas zmiana;
     int id_kasy = 1;
     int indeks;
     int czynna;
     int bistro;
     int skala_ms;
     int obsluzeni = 0;
+    int pozostalo_w_kolejce;
+    int nadal_czynna;
     char rola[16];
 
     if (argc >= 2) {
@@ -50,12 +53,14 @@ int main(int argc, char *argv[]) {
                       (int)zadanie.pid_kierowcy, nazwa_paliwa(zadanie.paliwo),
                       zadanie.vip, zadanie.bistro, zadanie.tylko_zakupy);
 
-        spij_ms((skala_ms * (zadanie.bistro ? 35 : 20) + 99) / 100);
+        spij_ms((skala_ms * (zadanie.bistro ? 65 : 40) + 99) / 100);
 
         sem_opusc(ipc.sem_id, SEM_STAN);
         if (ipc.stacja->kasy[indeks].dlugosc_kolejki > 0) {
             ipc.stacja->kasy[indeks].dlugosc_kolejki--;
         }
+        pozostalo_w_kolejce = ipc.stacja->kasy[indeks].dlugosc_kolejki;
+        nadal_czynna = ipc.stacja->kasy[indeks].czynna;
         if (zadanie.nr_stanowiska >= 0 && zadanie.nr_stanowiska < LICZBA_STANOWISK) {
             ipc.stacja->stanowiska[zadanie.nr_stanowiska].licznik_zero = 1;
         }
