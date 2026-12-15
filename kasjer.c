@@ -89,6 +89,29 @@ int main(int argc, char *argv[]) {
                           "Rozliczono PID=%d (tylko bistro).",
                           (int)zadanie.pid_kierowcy);
         }
+
+        /* Sprawdzenie warunku zamkniecia nadmiarowej kasy (K/(N-1)<5) lub minimum godzinowego */
+        if (ipc_skaluj_kasy(&ipc, 0, 1, &zmiana)) {
+            if (zmiana.zamknieta_kasa > 0) {
+                log_zdarzenie(ipc.sem_id, rola,
+                              "Warunek K/(N-1)<5 - zamykanie kasy %d po obsluzeniu kolejki (K=%d, N=%d, godz=%02d:00).",
+                              zmiana.zamknieta_kasa, zmiana.suma_kolejek,
+                              zmiana.czynne_kasy, zmiana.godzina);
+                if (zmiana.zamknieta_kasa == id_kasy) {
+                    nadal_czynna = 0;
+                }
+            } else if (zmiana.otwarta_kasa > 0) {
+                log_zdarzenie(ipc.sem_id, rola,
+                              "Minimum godzinowe (%02d:00) - otwarto kase %d (K=%d, N=%d).",
+                              zmiana.godzina, zmiana.otwarta_kasa,
+                              zmiana.suma_kolejek, zmiana.czynne_kasy);
+            }
+        }
+
+        if (!nadal_czynna && pozostalo_w_kolejce == 0) {
+            log_zdarzenie(ipc.sem_id, rola,
+                          "Obsluzono cala kolejke - kasa zamknieta (czeka na otwarcie).");
+        }
     }
 
     log_zdarzenie(ipc.sem_id, rola, "Koniec pracy (obsluzono=%d).", obsluzeni);

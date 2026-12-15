@@ -189,6 +189,14 @@ static void zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska)
                   "Ustawiam sie do kasy %d (kolejka=%d, vip=%d, bistro=%d).",
                   wybrana_kasa + 1, kolejka, k->vip, k->bistro);
 
+    /* Jesli kolejka przekroczyla 5 osob, otwieramy kolejna kase (max 3) */
+    if (kolejka > 5 && ipc_skaluj_kasy(ipc, 1, 0, &zmiana) && zmiana.otwarta_kasa > 0) {
+        log_zdarzenie(ipc->sem_id, "KIEROWCA",
+                      "Kolejka > 5 osob - otwarto kase %d (K=%d, N=%d, godz=%02d:00).",
+                      zmiana.otwarta_kasa, zmiana.suma_kolejek,
+                      zmiana.czynne_kasy, zmiana.godzina);
+    }
+
     memset(&zadanie, 0, sizeof(zadanie));
     zadanie.mtype = k->vip ? MSG_TYP_VIP : MSG_TYP_ZWYKLY;
     zadanie.pid_kierowcy = k->pid;
