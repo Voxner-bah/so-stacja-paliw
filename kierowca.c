@@ -175,6 +175,7 @@ static int wybierz_kase(const StanStacji *stacja, int wymaga_bistro) {
 static void zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska) {
     KomunikatPlatnosci zadanie;
     KomunikatPotwierdzenia potwierdzenie;
+    ZmianaKas zmiana;
     int wybrana_kasa;
     int kolejka;
 
