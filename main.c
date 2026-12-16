@@ -10,8 +10,18 @@
 #include "logger.h"
 #include "utils.h"
 
-#define LICZBA_KIEROWCOW_DOMYSLNIE 16
 #define MAX_PULA_KIEROWCOW 500
+#define GODZINA_START_DOMYSLNA 9
+#define BUFOR_PROCESOW_KIEROWCOW 16
+
+/* Odczyt zegara atomowego/monotonicznego w milisekundach */
+static long long czas_monotoniczny_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1) {
+        blad_systemowy("clock_gettime");
+    }
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+}
 
 /* Ustawienie poczatkowego stanu stacji */
 static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow,
@@ -125,6 +135,43 @@ static int odbierz_potomkow(int opcje, pid_t pid_kierownika, const pid_t *pidy_k
     return odebrano;
 }
 
+/* Aktualizacja zegara symulacji (1 godzina symulacyjna = 6 * skala_czasu_ms ms) */
+static void aktualizuj_zegar(ZasobyIPC *ipc, long long start_ms, int godzina_start,
+                             int skala_ms, int *ostatnia_godzina) {
+    long long uplynelo_ms = czas_monotoniczny_ms() - start_ms;
+    long long ms_na_godzine = (long long)skala_ms * 6LL;
+    int nowa_godzina;
+    ZmianaKas zmiana;
+
+    if (ms_na_godzine < 1) {
+        ms_na_godzine = 1;
+    }
+    nowa_godzina = (godzina_start + (int)(uplynelo_ms / ms_na_godzine)) % 24;
+
+    if (nowa_godzina == *ostatnia_godzina) {
+        return;
+    }
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+    ipc->stacja->godzina_symulacji = nowa_godzina;
+    sem_podnies(ipc->sem_id, SEM_STAN);
+
+    *ostatnia_godzina = nowa_godzina;
+    log_zdarzenie(ipc->sem_id, "MAIN",
+                  "Zegar symulacji: %02d:00 (tryb=%s).",
+                  nowa_godzina, (nowa_godzina >= 9 && nowa_godzina < 18) ? "DZIEN" : "NOC");
+
+    if (ipc_skaluj_kasy(ipc, 0, 1, &zmiana)) {
+        if (zmiana.otwarta_kasa > 0) {
+            log_zdarzenie(ipc->sem_id, "MAIN",
+                          "Zmiana godziny (%02d:00) - otwarto kase %d (K=%d, N=%d).",
+                          zmiana.godzina, zmiana.otwarta_kasa,
+                          zmiana.suma_kolejek, zmiana.czynne_kasy);
+        } else if (zmiana.zamknieta_kasa > 0) {
+            log_zdarzenie(ipc->sem_id, "MAIN",
+                          "Zmiana godziny (%02d:00) - zamykanie kasy %d (K=%d, N=%d).",
+                          zmiana.godzina, zmiana.zamknieta_kasa,
+                          zmiana.suma_kolejek, zmiana.czynne_kasy);
         }
     }
 }
@@ -166,14 +213,23 @@ static void czekaj_na_procesy(int liczba_procesow) {
 
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
-    pid_t pidy_kierowcow[MAX_PULA_KIEROWCOW];
+    pid_t pid_kierownika;
+    pid_t pidy_kasjerow[LICZBA_KAS];
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
-    int liczba_kierowcow = LICZBA_KIEROWCOW_DOMYSLNIE;
-    int pozostale_procesy = 0;
+    int liczba_kierowcow;
+    int godzina_start = GODZINA_START_DOMYSLNA;
+    int limit_zywych;
+    int zywi_kierowcy = 0;
+    int odebrani_kierowcy = 0;
+    int pozostala_obsluga = 0;
+    int ostatnia_godzina;
     int obsluzeni = 0;
     int i;
+    long long start_ms;
     char bufor_id[16];
+
+    srand((unsigned int)(time(NULL) ^ getpid()));
 
     if (argc >= 2) {
         max_kierowcow = wczytaj_int(argv[1], 1, 100, "max_kierowcow");
@@ -213,16 +269,20 @@ int main(int argc, char *argv[]) {
         pidy_kierowcow[i] = uruchom_proces("./kierowca", "kierowca", NULL);
     }
 
-    czekaj_na_kierowcow(pidy_kierowcow, liczba_kierowcow);
     zakoncz_kasy(&ipc);
-    czekaj_na_procesy(pozostale_procesy);
+
+    while (pozostala_obsluga > 0) {
+        odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
+                         &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+    }
 
     sem_opusc(ipc.sem_id, SEM_STAN);
     obsluzeni = ipc.stacja->obsluzeni_kierowcy;
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     log_zdarzenie(ipc.sem_id, "MAIN",
-                  "Koniec symulacji. Obsluzeni kierowcy: %d. Usuwam zasoby IPC.", obsluzeni);
+                  "Koniec symulacji (godz=%02d:00). Obsluzeni kierowcy: %d. Usuwam zasoby IPC.",
+                  ostatnia_godzina, obsluzeni);
 
     ipc_usun(&ipc);
     return 0;
