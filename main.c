@@ -191,26 +191,6 @@ static void zakoncz_kasy(const ZasobyIPC *ipc) {
     }
 }
 
-/* Odbieranie zakonczonych procesow potomnych */
-static void czekaj_na_procesy(int liczba_procesow) {
-    int zakonczone = 0;
-    int status;
-
-    while (zakonczone < liczba_procesow) {
-        pid_t pid = waitpid(-1, &status, 0);
-        if (pid == -1) {
-            if (errno == EINTR) {
-                continue;
-            }
-            if (errno == ECHILD) {
-                break;
-            }
-            blad_systemowy("waitpid");
-        }
-        zakonczone++;
-    }
-}
-
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
     pid_t pid_kierownika;
@@ -239,34 +219,78 @@ int main(int argc, char *argv[]) {
     }
     if (argc >= 4) {
         liczba_kierowcow = wczytaj_int(argv[3], 1, MAX_PULA_KIEROWCOW, "liczba_kierowcow");
+    } else {
+        /* Losowa wieksza pula pojazdow niz limit jednoczesnych na stacji */
+        int min_pula = max_kierowcow + 15;
+        int max_pula = max_kierowcow + 45;
+        if (min_pula > MAX_PULA_KIEROWCOW) min_pula = MAX_PULA_KIEROWCOW;
+        if (max_pula > MAX_PULA_KIEROWCOW) max_pula = MAX_PULA_KIEROWCOW;
+        liczba_kierowcow = min_pula + (rand() % (max_pula - min_pula + 1));
+    }
+    if (argc >= 5) {
+        godzina_start = wczytaj_int(argv[4], 0, 23, "godzina_start");
     }
 
-    sprawdz_limit_procesow(liczba_kierowcow + LICZBA_KAS + 5);
+    limit_zywych = max_kierowcow + BUFOR_PROCESOW_KIEROWCOW;
+    if (limit_zywych > liczba_kierowcow) {
+        limit_zywych = liczba_kierowcow;
+    }
+    sprawdz_limit_procesow(limit_zywych + LICZBA_KAS + 5);
 
     log_inicjalizuj();
     ipc_utworz(&ipc, max_kierowcow);
 
     sem_opusc(ipc.sem_id, SEM_STAN);
-    inicjalizuj_stacje(ipc.stacja, max_kierowcow, skala_ms);
+    inicjalizuj_stacje(ipc.stacja, max_kierowcow, skala_ms, godzina_start);
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     log_zdarzenie(ipc.sem_id, "MAIN",
-                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d). Limit=%d, skala=%d ms, pula=%d.",
+                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d). Limit=%d, skala=%d ms, pula=%d, start=%02d:00.",
                   ipc.shm_id, ipc.sem_id,
                   ipc.msg_kasy_id[0], ipc.msg_kasy_id[1], ipc.msg_kasy_id[2],
-                  ipc.msg_odp_id, max_kierowcow, skala_ms, liczba_kierowcow);
+                  ipc.msg_odp_id, max_kierowcow, skala_ms, liczba_kierowcow, godzina_start);
 
-    uruchom_proces("./kierownik", "kierownik", NULL);
-    pozostale_procesy++;
+    pid_kierownika = uruchom_proces("./kierownik", "kierownik", NULL);
+    pozostala_obsluga++;
 
     for (i = 0; i < LICZBA_KAS; i++) {
         snprintf(bufor_id, sizeof(bufor_id), "%d", i + 1);
-        uruchom_proces("./kasjer", "kasjer", bufor_id);
-        pozostale_procesy++;
+        pidy_kasjerow[i] = uruchom_proces("./kasjer", "kasjer", bufor_id);
+        pozostala_obsluga++;
     }
 
+    start_ms = czas_monotoniczny_ms();
+    ostatnia_godzina = godzina_start;
+
+    /* Kontrolowane generowanie kierowcow z biezacym odbieraniem zakonczonych procesow */
     for (i = 0; i < liczba_kierowcow; i++) {
-        pidy_kierowcow[i] = uruchom_proces("./kierowca", "kierowca", NULL);
+        int max_odstep;
+
+        odbierz_potomkow(WNOHANG, pid_kierownika, pidy_kasjerow,
+                         &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+
+        while (zywi_kierowcy >= limit_zywych) {
+            odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
+                             &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+            aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
+        }
+
+        uruchom_proces("./kierowca", "kierowca", NULL);
+        zywi_kierowcy++;
+
+        aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
+
+        max_odstep = skala_ms / 8;
+        if (max_odstep > 0) {
+            spij_ms(rand() % (max_odstep + 1));
+        }
+    }
+
+    /* Oczekiwanie na zakonczenie wszystkich kierowcow z aktualizacja zegara */
+    while (odebrani_kierowcy < liczba_kierowcow) {
+        odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
+                         &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+        aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
     }
 
     zakoncz_kasy(&ipc);
