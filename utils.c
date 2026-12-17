@@ -70,6 +70,31 @@ void spij_ms(int ms) {
     }
 }
 
+int spij_ms_przerywalne(int ms, const volatile sig_atomic_t *flaga_przerwania) {
+    struct timespec req;
+    struct timespec rem;
+
+    if (ms <= 0) {
+        return (flaga_przerwania != NULL && *flaga_przerwania) ? -1 : 0;
+    }
+
+    req.tv_sec = ms / 1000;
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+
+    while (nanosleep(&req, &rem) == -1) {
+        if (errno == EINTR) {
+            if (flaga_przerwania != NULL && *flaga_przerwania) {
+                return -1;
+            }
+            req = rem;
+            continue;
+        }
+        blad_systemowy("nanosleep");
+    }
+
+    return 0;
+}
+
 const char *nazwa_paliwa(RodzajPaliwa p) {
     switch (p) {
         case PALIWO_BRAK:    return "BRAK";
