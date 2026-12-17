@@ -116,6 +116,7 @@ typedef struct {
     Kasa kasy[LICZBA_KAS];
     pid_t pid_main;
     pid_t pid_kierownika;
+    pid_t pgid_symulacji;
     int zajete_miejsca_parkingowe;
     int czekajacy_parking_prio;
     int czekajacy_parking_bistro;
@@ -127,6 +128,7 @@ typedef struct {
     int skala_czasu_ms;
     int stacja_otwarta;
     int alarm_pozarowy;
+    int sygnal_stanowisko;
 } StanStacji;
 
 #endif
