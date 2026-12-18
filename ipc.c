@@ -208,6 +208,21 @@ void sem_opusc(int sem_id, int nr_semafora) {
     }
 }
 
+int sem_opusc_przerywalny(int sem_id, int nr_semafora) {
+    struct sembuf op;
+    op.sem_num = (unsigned short)nr_semafora;
+    op.sem_op = -1;
+    op.sem_flg = 0;
+
+    if (semop(sem_id, &op, 1) == -1) {
+        if (errno == EINTR || errno == EIDRM || errno == EINVAL) {
+            return -1;
+        }
+        blad_systemowy("semop(P przerywalny)");
+    }
+    return 0;
+}
+
 void sem_podnies(int sem_id, int nr_semafora) {
     struct sembuf op;
     op.sem_num = (unsigned short)nr_semafora;
