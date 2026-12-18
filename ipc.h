@@ -23,6 +23,7 @@ void ipc_odlacz(ZasobyIPC *ipc);
 
 /* Operacje P i V na semaforach */
 void sem_opusc(int sem_id, int nr_semafora);
+int sem_opusc_przerywalny(int sem_id, int nr_semafora);
 void sem_podnies(int sem_id, int nr_semafora);
 
 /* Wynik oceny otwierania lub zamykania kas */
