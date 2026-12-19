@@ -246,6 +246,16 @@ void msg_wyslij(int msg_id, const void *komunikat, size_t rozmiar_danych) {
     }
 }
 
+int msg_wyslij_przerywalny(int msg_id, const void *komunikat, size_t rozmiar_danych) {
+    if (msgsnd(msg_id, komunikat, rozmiar_danych, 0) == -1) {
+        if (errno == EINTR || errno == EIDRM || errno == EINVAL) {
+            return -1;
+        }
+        blad_systemowy("msgsnd(przerywalny)");
+    }
+    return 0;
+}
+
 void msg_odbierz(int msg_id, void *komunikat, size_t rozmiar_danych, long typ) {
     while (msgrcv(msg_id, komunikat, rozmiar_danych, typ, 0) == -1) {
         if (errno == EINTR) {
