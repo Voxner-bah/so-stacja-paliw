@@ -265,6 +265,16 @@ void msg_odbierz(int msg_id, void *komunikat, size_t rozmiar_danych, long typ) {
     }
 }
 
+int msg_odbierz_przerywalny(int msg_id, void *komunikat, size_t rozmiar_danych, long typ) {
+    if (msgrcv(msg_id, komunikat, rozmiar_danych, typ, 0) == -1) {
+        if (errno == EINTR || errno == EIDRM || errno == EINVAL) {
+            return -1;
+        }
+        blad_systemowy("msgrcv(przerywalny)");
+    }
+    return 0;
+}
+
 int ipc_skaluj_kasy(ZasobyIPC *ipc, int pozwol_otworzyc, int pozwol_zamknac, ZmianaKas *wynik) {
     int i;
     int godzina;
