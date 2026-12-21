@@ -39,6 +39,7 @@ typedef struct {
 void msg_wyslij(int msg_id, const void *komunikat, size_t rozmiar_danych);
 int msg_wyslij_przerywalny(int msg_id, const void *komunikat, size_t rozmiar_danych);
 void msg_odbierz(int msg_id, void *komunikat, size_t rozmiar_danych, long typ);
+int msg_odbierz_przerywalny(int msg_id, void *komunikat, size_t rozmiar_danych, long typ);
 
 /* Dynamiczne otwieranie (>5 osob) i zamykanie (K/(N-1)<5) kas z uwzglednieniem godziny */
 int ipc_skaluj_kasy(ZasobyIPC *ipc, int pozwol_otworzyc, int pozwol_zamknac, ZmianaKas *wynik);
