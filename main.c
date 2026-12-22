@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,43 @@
 #define GODZINA_START_DOMYSLNA 9
 #define BUFOR_PROCESOW_KIEROWCOW 16
 
-/* Odczyt zegara atomowego/monotonicznego w milisekundach */
+static volatile sig_atomic_t g_zamknij_wjazd = 0;
+static volatile sig_atomic_t g_alarm_pozarowy = 0;
+
+/* Obsluga sygnalow sterujacych w procesie glownym */
+static void obsluga_sygnalu(int sig) {
+    if (sig == SIGTERM) {
+        g_zamknij_wjazd = 1;
+    } else if (sig == SIGINT || sig == SIGQUIT) {
+        g_alarm_pozarowy = 1;
+        g_zamknij_wjazd = 1;
+    }
+}
+
+/* Rejestracja handlerow sygnalow bez SA_RESTART (aby przerywaly waitpid/nanosleep) */
+static void zarejestruj_sygnaly(void) {
+    struct sigaction sa;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = obsluga_sygnalu;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+
+    if (sigaction(SIGTERM, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGTERM)");
+    }
+    if (sigaction(SIGINT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGINT)");
+    }
+    if (sigaction(SIGQUIT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGQUIT)");
+    }
+    if (sigaction(SIGALRM, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGALRM)");
+    }
+}
+
+/* Odczyt zegara monotonicznego w milisekundach */
 static long long czas_monotoniczny_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1) {
@@ -59,6 +96,7 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow,
     stacja->skala_czasu_ms = skala_ms;
     stacja->stacja_otwarta = 1;
     stacja->alarm_pozarowy = 0;
+    stacja->sygnal_stanowisko = 1;
 }
 
 /* Uruchomienie procesu potomnego */
@@ -124,6 +162,9 @@ static int odbierz_potomkow(int opcje, pid_t pid_kierownika, const pid_t *pidy_k
             break;
         }
         if (errno == EINTR) {
+            if (opcje == 0 && (g_zamknij_wjazd || g_alarm_pozarowy)) {
+                break;
+            }
             continue;
         }
         if (errno == ECHILD) {
@@ -198,11 +239,14 @@ int main(int argc, char *argv[]) {
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
     int liczba_kierowcow;
+    int wygenerowani = 0;
     int godzina_start = GODZINA_START_DOMYSLNA;
     int limit_zywych;
     int zywi_kierowcy = 0;
     int odebrani_kierowcy = 0;
     int pozostala_obsluga = 0;
+    int obsluzono_term = 0;
+    int obsluzono_pozar = 0;
     int ostatnia_godzina;
     int obsluzeni = 0;
     int i;
@@ -263,26 +307,27 @@ int main(int argc, char *argv[]) {
     ostatnia_godzina = godzina_start;
 
     /* Kontrolowane generowanie kierowcow z biezacym odbieraniem zakonczonych procesow */
-    for (i = 0; i < liczba_kierowcow; i++) {
+    while (wygenerowani < liczba_kierowcow) {
         int max_odstep;
 
         odbierz_potomkow(WNOHANG, pid_kierownika, pidy_kasjerow,
                          &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
 
-        while (zywi_kierowcy >= limit_zywych) {
+        while (zywi_kierowcy >= limit_zywych && wygenerowani < liczba_kierowcow) {
             odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
                              &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
             aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
         }
 
         uruchom_proces("./kierowca", "kierowca", NULL);
+        wygenerowani++;
         zywi_kierowcy++;
 
         aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
 
         max_odstep = skala_ms / 8;
         if (max_odstep > 0) {
-            spij_ms(rand() % (max_odstep + 1));
+            spij_ms_przerywalne(rand() % (max_odstep + 1), &g_zamknij_wjazd);
         }
     }
 
@@ -293,7 +338,9 @@ int main(int argc, char *argv[]) {
         aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
     }
 
-    zakoncz_kasy(&ipc);
+    if (!obsluzono_pozar) {
+        zakoncz_kasy(&ipc);
+    }
 
     while (pozostala_obsluga > 0) {
         odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
