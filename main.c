@@ -62,7 +62,7 @@ static long long czas_monotoniczny_ms(void) {
 
 /* Ustawienie poczatkowego stanu stacji */
 static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow,
-                               int skala_ms, int godzina_start) {
+                               int skala_ms, int godzina_start, pid_t pgid_sym) {
     int i;
     int min_kas = (godzina_start >= 9 && godzina_start < 18) ? 2 : 1;
 
@@ -85,6 +85,7 @@ static void inicjalizuj_stacje(StanStacji *stacja, int max_kierowcow,
 
     stacja->pid_main = getpid();
     stacja->pid_kierownika = 0;
+    stacja->pgid_symulacji = pgid_sym;
     stacja->zajete_miejsca_parkingowe = 0;
     stacja->czekajacy_parking_prio = 0;
     stacja->czekajacy_parking_bistro = 0;
@@ -176,6 +177,47 @@ static int odbierz_potomkow(int opcje, pid_t pid_kierownika, const pid_t *pidy_k
     return odebrano;
 }
 
+/* Reakcja na sygnaly SIGTERM (zamkniecie wjazdu) oraz SIGINT/SIGQUIT (pozar) */
+static void obsluz_stan_sygnalow(ZasobyIPC *ipc, pid_t pgid_sym,
+                                 int *obsluzono_term, int *obsluzono_pozar,
+                                 int *cel_kierowcow, int wygenerowani) {
+    int shm_otwarta;
+    int shm_pozar;
+
+    sem_opusc(ipc->sem_id, SEM_STAN);
+    if (g_alarm_pozarowy) {
+        ipc->stacja->alarm_pozarowy = 1;
+        ipc->stacja->stacja_otwarta = 0;
+    } else if (g_zamknij_wjazd) {
+        ipc->stacja->stacja_otwarta = 0;
+    }
+    shm_otwarta = ipc->stacja->stacja_otwarta;
+    shm_pozar = ipc->stacja->alarm_pozarowy;
+    sem_podnies(ipc->sem_id, SEM_STAN);
+
+    if (shm_pozar && !(*obsluzono_pozar)) {
+        *obsluzono_pozar = 1;
+        *obsluzono_term = 1;
+        *cel_kierowcow = wygenerowani;
+
+        log_zdarzenie(ipc->sem_id, "MAIN",
+                      "ALARM POZAROWY (SIGINT/SIGQUIT) - natychmiastowa ewakuacja stacji!");
+
+        if (pgid_sym == getpid()) {
+            if (kill(-pgid_sym, SIGINT) == -1 && errno != ESRCH) {
+                perror("kill(-pgid, SIGINT)");
+            }
+        }
+    } else if (!shm_otwarta && !(*obsluzono_term)) {
+        *obsluzono_term = 1;
+        *cel_kierowcow = wygenerowani;
+
+        log_zdarzenie(ipc->sem_id, "MAIN",
+                      "SYGNAL SIGTERM - zamknieto wjazd (wygenerowano=%d). Oczekiwanie na obecnych kierowcow.",
+                      wygenerowani);
+    }
+}
+
 /* Aktualizacja zegara symulacji (1 godzina symulacyjna = 6 * skala_czasu_ms ms) */
 static void aktualizuj_zegar(ZasobyIPC *ipc, long long start_ms, int godzina_start,
                              int skala_ms, int *ostatnia_godzina) {
@@ -236,6 +278,7 @@ int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
     pid_t pid_kierownika;
     pid_t pidy_kasjerow[LICZBA_KAS];
+    pid_t pgid_sym;
     int max_kierowcow = MAX_KIEROWCOW_DOMYSLNIE;
     int skala_ms = SKALA_CZASU_DOMYSLNIE_MS;
     int liczba_kierowcow;
@@ -254,6 +297,13 @@ int main(int argc, char *argv[]) {
     char bufor_id[16];
 
     srand((unsigned int)(time(NULL) ^ getpid()));
+
+    /* Utworzenie wlasnej grupy procesow dla bezpiecznego rozsylania sygnalow */
+    if (setpgid(0, 0) == -1 && errno != EPERM) {
+        blad_systemowy("setpgid");
+    }
+    pgid_sym = getpgrp();
+    zarejestruj_sygnaly();
 
     if (argc >= 2) {
         max_kierowcow = wczytaj_int(argv[1], 1, 100, "max_kierowcow");
@@ -285,14 +335,15 @@ int main(int argc, char *argv[]) {
     ipc_utworz(&ipc, max_kierowcow);
 
     sem_opusc(ipc.sem_id, SEM_STAN);
-    inicjalizuj_stacje(ipc.stacja, max_kierowcow, skala_ms, godzina_start);
+    inicjalizuj_stacje(ipc.stacja, max_kierowcow, skala_ms, godzina_start, pgid_sym);
     sem_podnies(ipc.sem_id, SEM_STAN);
 
     log_zdarzenie(ipc.sem_id, "MAIN",
-                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d). Limit=%d, skala=%d ms, pula=%d, start=%02d:00.",
+                  "Utworzono IPC (shm=%d, sem=%d, msg_kasy=[%d,%d,%d], msg_odp=%d, pgid=%d). Limit=%d, skala=%d ms, pula=%d, start=%02d:00.",
                   ipc.shm_id, ipc.sem_id,
                   ipc.msg_kasy_id[0], ipc.msg_kasy_id[1], ipc.msg_kasy_id[2],
-                  ipc.msg_odp_id, max_kierowcow, skala_ms, liczba_kierowcow, godzina_start);
+                  ipc.msg_odp_id, (int)pgid_sym,
+                  max_kierowcow, skala_ms, liczba_kierowcow, godzina_start);
 
     pid_kierownika = uruchom_proces("./kierownik", "kierownik", NULL);
     pozostala_obsluga++;
@@ -331,11 +382,15 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    /* Oczekiwanie na zakonczenie wszystkich kierowcow z aktualizacja zegara */
-    while (odebrani_kierowcy < liczba_kierowcow) {
+    /* Oczekiwanie na zakonczenie wszystkich wygenerowanych kierowcow */
+    while (odebrani_kierowcy < wygenerowani) {
         odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
                          &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
-        aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
+        obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
+                             &liczba_kierowcow, wygenerowani);
+        if (!obsluzono_pozar) {
+            aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
+        }
     }
 
     if (!obsluzono_pozar) {
@@ -345,6 +400,8 @@ int main(int argc, char *argv[]) {
     while (pozostala_obsluga > 0) {
         odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
                          &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+        obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
+                             &liczba_kierowcow, wygenerowani);
     }
 
     sem_opusc(ipc.sem_id, SEM_STAN);
