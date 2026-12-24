@@ -269,8 +269,8 @@ static void zakoncz_kasy(const ZasobyIPC *ipc) {
 
     for (i = 0; i < LICZBA_KAS; i++) {
         koniec.id_kasy = i + 1;
-        msg_wyslij(ipc->msg_kasy_id[i], &koniec,
-                   sizeof(KomunikatPlatnosci) - sizeof(long));
+        msg_wyslij_przerywalny(ipc->msg_kasy_id[i], &koniec,
+                               sizeof(KomunikatPlatnosci) - sizeof(long));
     }
 }
 
@@ -361,13 +361,26 @@ int main(int argc, char *argv[]) {
     while (wygenerowani < liczba_kierowcow) {
         int max_odstep;
 
+        obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
+                             &liczba_kierowcow, wygenerowani);
+        if (wygenerowani >= liczba_kierowcow) {
+            break;
+        }
+
         odbierz_potomkow(WNOHANG, pid_kierownika, pidy_kasjerow,
                          &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
 
         while (zywi_kierowcy >= limit_zywych && wygenerowani < liczba_kierowcow) {
             odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
                              &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
-            aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
+            obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
+                                 &liczba_kierowcow, wygenerowani);
+            if (!obsluzono_pozar) {
+                aktualizuj_zegar(&ipc, start_ms, godzina_start, skala_ms, &ostatnia_godzina);
+            }
+        }
+        if (wygenerowani >= liczba_kierowcow) {
+            break;
         }
 
         uruchom_proces("./kierowca", "kierowca", NULL);
@@ -404,13 +417,22 @@ int main(int argc, char *argv[]) {
                              &liczba_kierowcow, wygenerowani);
     }
 
-    sem_opusc(ipc.sem_id, SEM_STAN);
-    obsluzeni = ipc.stacja->obsluzeni_kierowcy;
-    sem_podnies(ipc.sem_id, SEM_STAN);
+    if (obsluzono_pozar) {
+        /* Wszystkie procesy potomne juz zakonczyly dzialanie - odczyt bez ryzyka blokady */
+        obsluzeni = ipc.stacja->obsluzeni_kierowcy;
+        printf("[MAIN      ][PID=%d] Koniec symulacji (tryb=POZAR, godz=%02d:00). Wygenerowano: %d, obsluzeni: %d. Usuwam zasoby IPC.\n",
+               (int)getpid(), ostatnia_godzina, wygenerowani, obsluzeni);
+        fflush(stdout);
+    } else {
+        sem_opusc(ipc.sem_id, SEM_STAN);
+        obsluzeni = ipc.stacja->obsluzeni_kierowcy;
+        sem_podnies(ipc.sem_id, SEM_STAN);
 
-    log_zdarzenie(ipc.sem_id, "MAIN",
-                  "Koniec symulacji (godz=%02d:00). Obsluzeni kierowcy: %d. Usuwam zasoby IPC.",
-                  ostatnia_godzina, obsluzeni);
+        log_zdarzenie(ipc.sem_id, "MAIN",
+                      "Koniec symulacji (tryb=%s, godz=%02d:00). Wygenerowano: %d, obsluzeni: %d. Usuwam zasoby IPC.",
+                      obsluzono_term ? "SIGTERM" : "NORMALNY",
+                      ostatnia_godzina, wygenerowani, obsluzeni);
+    }
 
     ipc_usun(&ipc);
     return 0;
