@@ -14,6 +14,83 @@ static volatile sig_atomic_t g_nr_st_usr1 = 0;
 static volatile sig_atomic_t g_nr_st_usr2 = 0;
 static volatile sig_atomic_t g_zamknij_stacje = 0;
 static volatile sig_atomic_t g_pozar = 0;
+
+/* Handler 4 sygnalow sterujacych kierownika (z obsluga numeru stanowiska przez sigqueue) */
+static void obsluga_sygnalu(int sig, siginfo_t *info, void *kontekst) {
+    int nr = 0;
+    (void)kontekst;
+
+    if (info != NULL && info->si_code == SI_QUEUE) {
+        int val = info->si_value.sival_int;
+        if (val >= 1 && val <= LICZBA_STANOWISK) {
+            nr = val;
+        }
+    }
+
+    if (sig == SIGUSR1) {
+        g_zamknij_st = 1;
+        if (nr > 0) {
+            g_nr_st_usr1 = nr;
+        }
+    } else if (sig == SIGUSR2) {
+        g_otworz_st = 1;
+        if (nr > 0) {
+            g_nr_st_usr2 = nr;
+        }
+    } else if (sig == SIGTERM) {
+        g_zamknij_stacje = 1;
+    } else if (sig == SIGINT || sig == SIGQUIT) {
+        g_pozar = 1;
+    }
+}
+
+/* Rejestracja sygnalow sterujacych i zablokowanie ich przed petla sigsuspend */
+static void zarejestruj_sygnaly(sigset_t *stara_maska) {
+    struct sigaction sa;
+    sigset_t maska_ster;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = obsluga_sygnalu;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO;
+
+    if (sigaction(SIGUSR1, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGUSR1)");
+    }
+    if (sigaction(SIGUSR2, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGUSR2)");
+    }
+    if (sigaction(SIGTERM, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGTERM)");
+    }
+    if (sigaction(SIGINT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGINT)");
+    }
+    if (sigaction(SIGQUIT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGQUIT)");
+    }
+
+    sigemptyset(&maska_ster);
+    sigaddset(&maska_ster, SIGUSR1);
+    sigaddset(&maska_ster, SIGUSR2);
+    sigaddset(&maska_ster, SIGTERM);
+    sigaddset(&maska_ster, SIGINT);
+    sigaddset(&maska_ster, SIGQUIT);
+
+    if (sigprocmask(SIG_BLOCK, &maska_ster, stara_maska) == -1) {
+        blad_systemowy("sigprocmask(SIG_BLOCK)");
+    }
+}
+
+/* Powiadomienie procesow w grupie symulacji o zmianie stanu stanowisk (SIGURG) */
+static void powiadom_grupe_stanowisk(pid_t pgid_sym, pid_t pid_main) {
+    if (pgid_sym > 0 && pgid_sym == pid_main) {
+        if (kill(-pgid_sym, SIGURG) == -1 && errno != ESRCH) {
+            perror("kill(-pgid, SIGURG)");
+        }
+    }
+}
+
 /* Wybor stanowiska do zamkniecia (1..LICZBA_STANOWISK) i ustawienie otwarte=0 */
 static void obsluz_zamkniecie_stanowiska(ZasobyIPC *ipc, int zadany_nr) {
     int idx = -1;
@@ -61,8 +138,10 @@ static void obsluz_zamkniecie_stanowiska(ZasobyIPC *ipc, int zadany_nr) {
 
 int main(void) {
     ZasobyIPC ipc;
+    sigset_t stara_maska;
     int godzina;
 
+    zarejestruj_sygnaly(&stara_maska);
     ipc_dolacz(&ipc);
 
     sem_opusc(ipc.sem_id, SEM_STAN);
