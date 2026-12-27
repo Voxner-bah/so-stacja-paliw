@@ -136,7 +136,8 @@ static int czy_proces_obslugi(pid_t pid, pid_t pid_kierownika, const pid_t *pidy
 
 /* Odbior zakonczonych procesow potomnych (blokujaco lub WNOHANG) */
 static int odbierz_potomkow(int opcje, pid_t pid_kierownika, const pid_t *pidy_kasjerow,
-                            int *zywi_kierowcy, int *odebrani_kierowcy, int *pozostala_obsluga) {
+                            int *kierownik_zyje, int *zywi_kierowcy,
+                            int *odebrani_kierowcy, int *pozostala_obsluga) {
     int status;
     int odebrano = 0;
 
@@ -145,6 +146,9 @@ static int odbierz_potomkow(int opcje, pid_t pid_kierownika, const pid_t *pidy_k
         if (pid > 0) {
             odebrano++;
             if (czy_proces_obslugi(pid, pid_kierownika, pidy_kasjerow)) {
+                if (pid == pid_kierownika) {
+                    *kierownik_zyje = 0;
+                }
                 if (*pozostala_obsluga > 0) {
                     (*pozostala_obsluga)--;
                 }
@@ -288,6 +292,7 @@ int main(int argc, char *argv[]) {
     int zywi_kierowcy = 0;
     int odebrani_kierowcy = 0;
     int pozostala_obsluga = 0;
+    int kierownik_zyje = 0;
     int obsluzono_term = 0;
     int obsluzono_pozar = 0;
     int ostatnia_godzina;
@@ -346,6 +351,7 @@ int main(int argc, char *argv[]) {
                   max_kierowcow, skala_ms, liczba_kierowcow, godzina_start);
 
     pid_kierownika = uruchom_proces("./kierownik", "kierownik", NULL);
+    kierownik_zyje = 1;
     pozostala_obsluga++;
 
     for (i = 0; i < LICZBA_KAS; i++) {
@@ -368,11 +374,11 @@ int main(int argc, char *argv[]) {
         }
 
         odbierz_potomkow(WNOHANG, pid_kierownika, pidy_kasjerow,
-                         &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+                         &kierownik_zyje, &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
 
         while (zywi_kierowcy >= limit_zywych && wygenerowani < liczba_kierowcow) {
             odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
-                             &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+                             &kierownik_zyje, &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
             obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
                                  &liczba_kierowcow, wygenerowani);
             if (!obsluzono_pozar) {
@@ -398,7 +404,7 @@ int main(int argc, char *argv[]) {
     /* Oczekiwanie na zakonczenie wszystkich wygenerowanych kierowcow */
     while (odebrani_kierowcy < wygenerowani) {
         odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
-                         &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+                         &kierownik_zyje, &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
         obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
                              &liczba_kierowcow, wygenerowani);
         if (!obsluzono_pozar) {
@@ -406,13 +412,24 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    int zamykanie_term = obsluzono_term;
+
     if (!obsluzono_pozar) {
+        sem_opusc(ipc.sem_id, SEM_STAN);
+        ipc.stacja->stacja_otwarta = 0;
+        sem_podnies(ipc.sem_id, SEM_STAN);
+
+        if (kierownik_zyje) {
+            if (kill(pid_kierownika, SIGTERM) == -1 && errno != ESRCH) {
+                perror("kill(pid_kierownika, SIGTERM)");
+            }
+        }
         zakoncz_kasy(&ipc);
     }
 
     while (pozostala_obsluga > 0) {
         odbierz_potomkow(0, pid_kierownika, pidy_kasjerow,
-                         &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
+                         &kierownik_zyje, &zywi_kierowcy, &odebrani_kierowcy, &pozostala_obsluga);
         obsluz_stan_sygnalow(&ipc, pgid_sym, &obsluzono_term, &obsluzono_pozar,
                              &liczba_kierowcow, wygenerowani);
     }
@@ -430,7 +447,7 @@ int main(int argc, char *argv[]) {
 
         log_zdarzenie(ipc.sem_id, "MAIN",
                       "Koniec symulacji (tryb=%s, godz=%02d:00). Wygenerowano: %d, obsluzeni: %d. Usuwam zasoby IPC.",
-                      obsluzono_term ? "SIGTERM" : "NORMALNY",
+                      zamykanie_term ? "SIGTERM" : "NORMALNY",
                       ostatnia_godzina, wygenerowani, obsluzeni);
     }
 
