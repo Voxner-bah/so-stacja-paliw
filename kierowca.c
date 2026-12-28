@@ -225,7 +225,7 @@ int main(void) {
     int skala_ms;
     int obsluzony = 0;
 
-    srand((unsigned int)(time(NULL) ^ (getpid() * 2654435761U)));
+    srand((unsigned int)(time(NULL) ^ (getpid() * 31)));
     losuj_kierowce(&k);
 
     ipc_dolacz(&ipc);

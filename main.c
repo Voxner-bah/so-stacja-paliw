@@ -46,12 +46,15 @@ static void zarejestruj_sygnaly(void) {
     if (sigaction(SIGQUIT, &sa, NULL) == -1) {
         blad_systemowy("sigaction(SIGQUIT)");
     }
+
+    /* SIGALRM sluzy do budzenia kierowcow przy zmianie stanowisk; reszta go ignoruje */
+    sa.sa_handler = SIG_IGN;
     if (sigaction(SIGALRM, &sa, NULL) == -1) {
         blad_systemowy("sigaction(SIGALRM)");
     }
 }
 
-/* Odczyt zegara monotonicznego w milisekundach */
+/* Zegar monotoniczny (nie cofa sie przy zmianie czasu systemowego) - do uplywu czasu symulacji */
 static long long czas_monotoniczny_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) == -1) {
