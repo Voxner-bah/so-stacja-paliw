@@ -10,33 +10,15 @@
 
 static volatile sig_atomic_t g_zamknij_st = 0;
 static volatile sig_atomic_t g_otworz_st = 0;
-static volatile sig_atomic_t g_nr_st_usr1 = 0;
-static volatile sig_atomic_t g_nr_st_usr2 = 0;
 static volatile sig_atomic_t g_zamknij_stacje = 0;
 static volatile sig_atomic_t g_pozar = 0;
 
-/* Handler 4 sygnalow sterujacych kierownika (z obsluga numeru stanowiska przez sigqueue) */
-static void obsluga_sygnalu(int sig, siginfo_t *info, void *kontekst) {
-    int nr = 0;
-    (void)kontekst;
-
-    if (info != NULL && info->si_code == SI_QUEUE) {
-        int val = info->si_value.sival_int;
-        if (val >= 1 && val <= LICZBA_STANOWISK) {
-            nr = val;
-        }
-    }
-
+/* Obsluga 4 sygnalow sterujacych kierownika */
+static void obsluga_sygnalu(int sig) {
     if (sig == SIGUSR1) {
         g_zamknij_st = 1;
-        if (nr > 0) {
-            g_nr_st_usr1 = nr;
-        }
     } else if (sig == SIGUSR2) {
         g_otworz_st = 1;
-        if (nr > 0) {
-            g_nr_st_usr2 = nr;
-        }
     } else if (sig == SIGTERM) {
         g_zamknij_stacje = 1;
     } else if (sig == SIGINT || sig == SIGQUIT) {
@@ -50,9 +32,9 @@ static void zarejestruj_sygnaly(sigset_t *stara_maska) {
     sigset_t maska_ster;
 
     memset(&sa, 0, sizeof(sa));
-    sa.sa_sigaction = obsluga_sygnalu;
+    sa.sa_handler = obsluga_sygnalu;
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_SIGINFO;
+    sa.sa_flags = 0;
 
     if (sigaction(SIGUSR1, &sa, NULL) == -1) {
         blad_systemowy("sigaction(SIGUSR1)");
@@ -82,36 +64,33 @@ static void zarejestruj_sygnaly(sigset_t *stara_maska) {
     }
 }
 
-/* Powiadomienie procesow w grupie symulacji o zmianie stanu stanowisk (SIGURG) */
+/* Powiadomienie kierowcow w grupie symulacji o zmianie stanu stanowisk (SIGALRM) */
 static void powiadom_grupe_stanowisk(pid_t pgid_sym, pid_t pid_main) {
     if (pgid_sym > 0 && pgid_sym == pid_main) {
-        if (kill(-pgid_sym, SIGURG) == -1 && errno != ESRCH) {
-            perror("kill(-pgid, SIGURG)");
+        if (kill(-pgid_sym, SIGALRM) == -1 && errno != ESRCH) {
+            perror("kill(-pgid, SIGALRM)");
         }
     }
 }
 
-/* Wybor stanowiska do zamkniecia (1..LICZBA_STANOWISK) i ustawienie otwarte=0 */
-static void obsluz_zamkniecie_stanowiska(ZasobyIPC *ipc, int zadany_nr) {
+/* Zamkniecie wybranego (lub pierwszego otwartego) stanowiska */
+static void obsluz_zamkniecie_stanowiska(ZasobyIPC *ipc) {
     int idx = -1;
     int i;
+    int domyslny;
     pid_t pgid_sym;
     pid_t pid_main;
 
     sem_opusc(ipc->sem_id, SEM_STAN);
-    if (zadany_nr >= 1 && zadany_nr <= LICZBA_STANOWISK) {
-        idx = zadany_nr - 1;
+    domyslny = ipc->stacja->sygnal_stanowisko - 1;
+    if (domyslny >= 0 && domyslny < LICZBA_STANOWISK &&
+        ipc->stacja->stanowiska[domyslny].otwarte) {
+        idx = domyslny;
     } else {
-        int domyslny = ipc->stacja->sygnal_stanowisko - 1;
-        if (domyslny >= 0 && domyslny < LICZBA_STANOWISK &&
-            ipc->stacja->stanowiska[domyslny].otwarte) {
-            idx = domyslny;
-        } else {
-            for (i = 0; i < LICZBA_STANOWISK; i++) {
-                if (ipc->stacja->stanowiska[i].otwarte) {
-                    idx = i;
-                    break;
-                }
+        for (i = 0; i < LICZBA_STANOWISK; i++) {
+            if (ipc->stacja->stanowiska[i].otwarte) {
+                idx = i;
+                break;
             }
         }
     }
@@ -136,27 +115,24 @@ static void obsluz_zamkniecie_stanowiska(ZasobyIPC *ipc, int zadany_nr) {
     }
 }
 
-/* Wybor stanowiska do otwarcia (1..LICZBA_STANOWISK) i ustawienie otwarte=1 */
-static void obsluz_otwarcie_stanowiska(ZasobyIPC *ipc, int zadany_nr) {
+/* Ponowne otwarcie ostatnio zamknietego (lub pierwszego zamknietego) stanowiska */
+static void obsluz_otwarcie_stanowiska(ZasobyIPC *ipc) {
     int idx = -1;
     int i;
+    int domyslny;
     pid_t pgid_sym;
     pid_t pid_main;
 
     sem_opusc(ipc->sem_id, SEM_STAN);
-    if (zadany_nr >= 1 && zadany_nr <= LICZBA_STANOWISK) {
-        idx = zadany_nr - 1;
+    domyslny = ipc->stacja->sygnal_stanowisko - 1;
+    if (domyslny >= 0 && domyslny < LICZBA_STANOWISK &&
+        !ipc->stacja->stanowiska[domyslny].otwarte) {
+        idx = domyslny;
     } else {
-        int domyslny = ipc->stacja->sygnal_stanowisko - 1;
-        if (domyslny >= 0 && domyslny < LICZBA_STANOWISK &&
-            !ipc->stacja->stanowiska[domyslny].otwarte) {
-            idx = domyslny;
-        } else {
-            for (i = 0; i < LICZBA_STANOWISK; i++) {
-                if (!ipc->stacja->stanowiska[i].otwarte) {
-                    idx = i;
-                    break;
-                }
+        for (i = 0; i < LICZBA_STANOWISK; i++) {
+            if (!ipc->stacja->stanowiska[i].otwarte) {
+                idx = i;
+                break;
             }
         }
     }
@@ -225,17 +201,13 @@ int main(void) {
         }
 
         if (g_zamknij_st) {
-            int nr = (int)g_nr_st_usr1;
             g_zamknij_st = 0;
-            g_nr_st_usr1 = 0;
-            obsluz_zamkniecie_stanowiska(&ipc, nr);
+            obsluz_zamkniecie_stanowiska(&ipc);
         }
 
         if (g_otworz_st) {
-            int nr = (int)g_nr_st_usr2;
             g_otworz_st = 0;
-            g_nr_st_usr2 = 0;
-            obsluz_otwarcie_stanowiska(&ipc, nr);
+            obsluz_otwarcie_stanowiska(&ipc);
         }
 
         if (g_zamknij_stacje) {
