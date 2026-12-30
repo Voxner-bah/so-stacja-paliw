@@ -1,3 +1,4 @@
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -5,6 +6,32 @@
 #include "ipc.h"
 #include "logger.h"
 #include "utils.h"
+
+static volatile sig_atomic_t g_pozar = 0;
+
+/* Handler alarmu pozarowego - przerywa blokujace msgrcv i nanosleep */
+static void obsluga_pozaru(int sig) {
+    if (sig == SIGINT || sig == SIGQUIT) {
+        g_pozar = 1;
+    }
+}
+
+/* Rejestracja obslugi sygnalow pozarowych bez SA_RESTART */
+static void zarejestruj_sygnaly(void) {
+    struct sigaction sa;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = obsluga_pozaru;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+
+    if (sigaction(SIGINT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGINT)");
+    }
+    if (sigaction(SIGQUIT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGQUIT)");
+    }
+}
 
 int main(int argc, char *argv[]) {
     ZasobyIPC ipc;
@@ -20,6 +47,8 @@ int main(int argc, char *argv[]) {
     int pozostalo_w_kolejce;
     int nadal_czynna;
     char rola[16];
+
+    zarejestruj_sygnaly();
 
     if (argc >= 2) {
         id_kasy = wczytaj_int(argv[1], 1, LICZBA_KAS, "id_kasy");
