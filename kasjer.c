@@ -69,11 +69,17 @@ int main(int argc, char *argv[]) {
                   "Start stanowiska (czynna=%d, bistro=%d).", czynna, bistro);
 
     /* Petla obslugi kolejki kasy z priorytetem VIP (mtype: 1=VIP, 2=zwykly, 3=koniec) */
-    while (1) {
-        msg_odbierz(ipc.msg_kasy_id[indeks], &zadanie,
-                    sizeof(KomunikatPlatnosci) - sizeof(long), -MSG_TYP_KONIEC);
+    while (!g_pozar) {
+        if (msg_odbierz_przerywalny(ipc.msg_kasy_id[indeks], &zadanie,
+                                    sizeof(KomunikatPlatnosci) - sizeof(long),
+                                    -MSG_TYP_KONIEC) == -1) {
+            if (g_pozar || ipc.stacja->alarm_pozarowy) {
+                break;
+            }
+            continue;
+        }
 
-        if (zadanie.mtype == MSG_TYP_KONIEC) {
+        if (g_pozar || ipc.stacja->alarm_pozarowy || zadanie.mtype == MSG_TYP_KONIEC) {
             break;
         }
 
@@ -82,7 +88,13 @@ int main(int argc, char *argv[]) {
                       (int)zadanie.pid_kierowcy, nazwa_paliwa(zadanie.paliwo),
                       zadanie.vip, zadanie.bistro, zadanie.tylko_zakupy);
 
-        spij_ms((skala_ms * (zadanie.bistro ? 65 : 40) + 99) / 100);
+        if (spij_ms_przerywalne((skala_ms * (zadanie.bistro ? 65 : 40) + 99) / 100,
+                                &g_pozar) == -1) {
+            break;
+        }
+        if (g_pozar || ipc.stacja->alarm_pozarowy) {
+            break;
+        }
 
         sem_opusc(ipc.sem_id, SEM_STAN);
         if (ipc.stacja->kasy[indeks].dlugosc_kolejki > 0) {
@@ -105,8 +117,12 @@ int main(int argc, char *argv[]) {
         potwierdzenie.id_kasy = id_kasy;
         potwierdzenie.status = 1;
 
-        msg_wyslij(ipc.msg_odp_id, &potwierdzenie,
-                   sizeof(KomunikatPotwierdzenia) - sizeof(long));
+        if (msg_wyslij_przerywalny(ipc.msg_odp_id, &potwierdzenie,
+                                   sizeof(KomunikatPotwierdzenia) - sizeof(long)) == -1) {
+            if (g_pozar || ipc.stacja->alarm_pozarowy) {
+                break;
+            }
+        }
 
         obsluzeni++;
         if (zadanie.nr_stanowiska >= 0) {
@@ -143,7 +159,14 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    log_zdarzenie(ipc.sem_id, rola, "Koniec pracy (obsluzono=%d).", obsluzeni);
+    if (g_pozar || ipc.stacja->alarm_pozarowy) {
+        log_zdarzenie(ipc.sem_id, rola,
+                      "ALARM POZAROWY - przerwanie pracy kasy i ewakuacja (obsluzono=%d).",
+                      obsluzeni);
+    } else {
+        log_zdarzenie(ipc.sem_id, rola, "Koniec pracy (obsluzono=%d).", obsluzeni);
+    }
+
     ipc_odlacz(&ipc);
     return 0;
 }
