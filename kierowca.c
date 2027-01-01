@@ -41,6 +41,11 @@ static void zarejestruj_sygnaly(void) {
     }
 }
 
+/* Sprawdzenie czy ogloszono alarm pozarowy */
+static int czy_pozar(const ZasobyIPC *ipc) {
+    return (g_pozar || ipc->stacja->alarm_pozarowy) ? 1 : 0;
+}
+
 /* Losowanie atrybutow kierowcy */
 static void losuj_kierowce(Kierowca *k) {
     int los;
