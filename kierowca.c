@@ -1,3 +1,4 @@
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,38 @@
 #include "ipc.h"
 #include "logger.h"
 #include "utils.h"
+
+static volatile sig_atomic_t g_pozar = 0;
+static volatile sig_atomic_t g_zmiana_stanowisk = 0;
+
+/* Handler alarmu pozarowego oraz powiadomienia o zmianie stanu stanowisk */
+static void obsluga_sygnalu(int sig) {
+    if (sig == SIGINT || sig == SIGQUIT) {
+        g_pozar = 1;
+    } else if (sig == SIGALRM) {
+        g_zmiana_stanowisk = 1;
+    }
+}
+
+/* Rejestracja sygnalow w procesie kierowcy bez SA_RESTART */
+static void zarejestruj_sygnaly(void) {
+    struct sigaction sa;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = obsluga_sygnalu;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+
+    if (sigaction(SIGINT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGINT)");
+    }
+    if (sigaction(SIGQUIT, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGQUIT)");
+    }
+    if (sigaction(SIGALRM, &sa, NULL) == -1) {
+        blad_systemowy("sigaction(SIGALRM)");
+    }
+}
 
 /* Losowanie atrybutow kierowcy */
 static void losuj_kierowce(Kierowca *k) {
@@ -91,8 +124,17 @@ static int wybierz_stanowisko(const StanStacji *stacja, const Kierowca *k) {
 /* Zajecie miejsca na parkingu z wyzszym priorytetem dla tankujacych przed zaplata */
 static int parking_zajmij(ZasobyIPC *ipc, int priorytet) {
     int zajete;
+    int sem_kolejki = priorytet ? SEM_PARKING_PRIO : SEM_PARKING_BISTRO;
+
+    if (czy_pozar(ipc)) {
+        return -1;
+    }
 
     sem_opusc(ipc->sem_id, SEM_STAN);
+    if (ipc->stacja->alarm_pozarowy) {
+        sem_podnies(ipc->sem_id, SEM_STAN);
+        return -1;
+    }
     if (ipc->stacja->zajete_miejsca_parkingowe < MIEJSCA_PARKINGOWE &&
         (priorytet || ipc->stacja->czekajacy_parking_prio == 0)) {
         ipc->stacja->zajete_miejsca_parkingowe++;
@@ -171,8 +213,8 @@ static int wybierz_kase(const StanStacji *stacja, int wymaga_bistro) {
     return (najlepsza != -1) ? najlepsza : 0;
 }
 
-/* Ustawienie sie do kasy, wyslanie zadania platnosci i odbior potwierdzenia */
-static void zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska) {
+/* Ustawienie sie do kasy, wyslanie zadania platnosci i odbior potwierdzenia (1=oplacono, 0=pozar) */
+static int zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska) {
     KomunikatPlatnosci zadanie;
     KomunikatPotwierdzenia potwierdzenie;
     ZmianaKas zmiana;
@@ -225,6 +267,7 @@ int main(void) {
     int skala_ms;
     int obsluzony = 0;
 
+    zarejestruj_sygnaly();
     srand((unsigned int)(time(NULL) ^ (getpid() * 31)));
     losuj_kierowce(&k);
 
@@ -234,7 +277,7 @@ int main(void) {
     sem_opusc(ipc.sem_id, SEM_WJAZD);
 
     sem_opusc(ipc.sem_id, SEM_STAN);
-    if (!ipc.stacja->stacja_otwarta || ipc.stacja->alarm_pozarowy) {
+    if (!ipc.stacja->stacja_otwarta || ipc.stacja->alarm_pozarowy || g_pozar) {
         sem_podnies(ipc.sem_id, SEM_STAN);
         sem_podnies(ipc.sem_id, SEM_WJAZD);
         ipc_odlacz(&ipc);
@@ -358,7 +401,12 @@ int main(void) {
                               "Wyjazd z parkingu (zajete=%d/%d) - opuszczenie stacji.",
                               zajete_park, MIEJSCA_PARKINGOWE);
             } else {
-                zaplac_w_kasie(&ipc, &k, nr_st);
+                if (zaplac_w_kasie(&ipc, &k, nr_st)) {
+                    obsluzony = 1;
+                } else {
+                    log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                                  "ALARM POZAROWY - ewakuacja z pawilonu bez zaplaty.");
+                }
 
                 sem_opusc(ipc.sem_id, SEM_STAN);
                 ipc.stacja->stanowiska[nr_st].zajete = 0;
@@ -369,7 +417,6 @@ int main(void) {
                 log_zdarzenie(ipc.sem_id, "KIEROWCA",
                               "Zwolniono stanowisko %d - wyjazd ze stacji.", nr_st + 1);
             }
-            obsluzony = 1;
         }
     }
 
