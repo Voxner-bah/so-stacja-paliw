@@ -150,16 +150,26 @@ static int parking_zajmij(ZasobyIPC *ipc, int priorytet) {
 
     if (priorytet) {
         ipc->stacja->czekajacy_parking_prio++;
-        sem_podnies(ipc->sem_id, SEM_STAN);
-        log_zdarzenie(ipc->sem_id, "KIEROWCA",
-                      "Parking pelny - czekam z PRIORYTETEM (po tankowaniu).");
-        sem_opusc(ipc->sem_id, SEM_PARKING_PRIO);
     } else {
         ipc->stacja->czekajacy_parking_bistro++;
-        sem_podnies(ipc->sem_id, SEM_STAN);
-        log_zdarzenie(ipc->sem_id, "KIEROWCA",
-                      "Parking pelny - czekam w kolejce bistro.");
-        sem_opusc(ipc->sem_id, SEM_PARKING_BISTRO);
+    }
+    sem_podnies(ipc->sem_id, SEM_STAN);
+
+    log_zdarzenie(ipc->sem_id, "KIEROWCA",
+                  priorytet ? "Parking pelny - czekam z PRIORYTETEM (po tankowaniu)."
+                            : "Parking pelny - czekam w kolejce bistro.");
+
+    while (sem_opusc_przerywalny(ipc->sem_id, sem_kolejki) == -1) {
+        if (czy_pozar(ipc)) {
+            sem_opusc(ipc->sem_id, SEM_STAN);
+            if (priorytet && ipc->stacja->czekajacy_parking_prio > 0) {
+                ipc->stacja->czekajacy_parking_prio--;
+            } else if (!priorytet && ipc->stacja->czekajacy_parking_bistro > 0) {
+                ipc->stacja->czekajacy_parking_bistro--;
+            }
+            sem_podnies(ipc->sem_id, SEM_STAN);
+            return -1;
+        }
     }
 
     sem_opusc(ipc->sem_id, SEM_STAN);
@@ -226,7 +236,15 @@ static int zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska) 
     int wybrana_kasa;
     int kolejka;
 
+    if (czy_pozar(ipc)) {
+        return 0;
+    }
+
     sem_opusc(ipc->sem_id, SEM_STAN);
+    if (ipc->stacja->alarm_pozarowy) {
+        sem_podnies(ipc->sem_id, SEM_STAN);
+        return 0;
+    }
     wybrana_kasa = wybierz_kase(ipc->stacja, k->bistro);
     ipc->stacja->kasy[wybrana_kasa].dlugosc_kolejki++;
     kolejka = ipc->stacja->kasy[wybrana_kasa].dlugosc_kolejki;
@@ -254,11 +272,25 @@ static int zaplac_w_kasie(ZasobyIPC *ipc, const Kierowca *k, int nr_stanowiska) 
     zadanie.bistro = k->bistro;
     zadanie.tylko_zakupy = k->tylko_zakupy;
 
-    msg_wyslij(ipc->msg_kasy_id[wybrana_kasa], &zadanie,
-               sizeof(KomunikatPlatnosci) - sizeof(long));
+    while (msg_wyslij_przerywalny(ipc->msg_kasy_id[wybrana_kasa], &zadanie,
+                                  sizeof(KomunikatPlatnosci) - sizeof(long)) == -1) {
+        if (czy_pozar(ipc)) {
+            sem_opusc(ipc->sem_id, SEM_STAN);
+            if (ipc->stacja->kasy[wybrana_kasa].dlugosc_kolejki > 0) {
+                ipc->stacja->kasy[wybrana_kasa].dlugosc_kolejki--;
+            }
+            sem_podnies(ipc->sem_id, SEM_STAN);
+            return 0;
+        }
+    }
 
-    msg_odbierz(ipc->msg_odp_id, &potwierdzenie,
-                sizeof(KomunikatPotwierdzenia) - sizeof(long), (long)k->pid);
+    while (msg_odbierz_przerywalny(ipc->msg_odp_id, &potwierdzenie,
+                                   sizeof(KomunikatPotwierdzenia) - sizeof(long),
+                                   (long)k->pid) == -1) {
+        if (czy_pozar(ipc)) {
+            return 0;
+        }
+    }
 
     log_zdarzenie(ipc->sem_id, "KIEROWCA",
                   "Oplacono w kasie %d (status=%d).",
@@ -279,7 +311,12 @@ int main(void) {
     ipc_dolacz(&ipc);
 
     /* Oczekiwanie na wolne miejsce w ramach limitu max_kierowcow */
-    sem_opusc(ipc.sem_id, SEM_WJAZD);
+    while (sem_opusc_przerywalny(ipc.sem_id, SEM_WJAZD) == -1) {
+        if (czy_pozar(&ipc)) {
+            ipc_odlacz(&ipc);
+            return 0;
+        }
+    }
 
     sem_opusc(ipc.sem_id, SEM_STAN);
     if (!ipc.stacja->stacja_otwarta || ipc.stacja->alarm_pozarowy || g_pozar) {
@@ -303,11 +340,20 @@ int main(void) {
                       "Paliwo %s niedostepne - natychmiastowy wyjazd.", nazwa_paliwa(k.paliwo));
     } else if (k.tylko_zakupy) {
         int zajete_park = parking_zajmij(&ipc, 0);
-        log_zdarzenie(ipc.sem_id, "KIEROWCA",
-                      "Zaparkowano (tylko bistro, zajete=%d/%d).",
-                      zajete_park, MIEJSCA_PARKINGOWE);
+        if (zajete_park == -1) {
+            log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                          "ALARM POZAROWY - ewakuacja z kolejki na parking (bistro).");
+        } else {
+            log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                          "Zaparkowano (tylko bistro, zajete=%d/%d).",
+                          zajete_park, MIEJSCA_PARKINGOWE);
 
-        zaplac_w_kasie(&ipc, &k, -1);
+            if (zaplac_w_kasie(&ipc, &k, -1)) {
+                obsluzony = 1;
+            } else {
+                log_zdarzenie(ipc.sem_id, "KIEROWCA",
+                              "ALARM POZAROWY - ewakuacja z pawilonu (bistro).");
+            }
 
         zajete_park = parking_zwolnij(&ipc);
         log_zdarzenie(ipc.sem_id, "KIEROWCA",
